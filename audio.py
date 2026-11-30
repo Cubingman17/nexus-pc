@@ -17,6 +17,25 @@ import unicodedata
 import numpy as np
 import sounddevice as sd
 
+import builtins as _builtins
+
+# print a prueba de balas local (por si se importa sin main.py)
+_pr = _builtins.print
+
+
+def _ps(*a, **k):
+    try:
+        _pr(*a, **k)
+    except Exception:
+        try:
+            _pr(" ".join(str(x) for x in a).encode("utf-8", "replace")
+                .decode("utf-8"), **k)
+        except Exception:
+            pass
+
+
+_builtins.print = _ps
+
 import config
 
 # Modelo precompilado de openWakeWord (descarga onnx + tflite juntos)
@@ -76,6 +95,11 @@ def umbral_wake():
 def forzar():
     """Despierta al asistente YA, sin wake word (hotkey o clic en el orbe)."""
     _FORCE.set()
+    try:
+        import tools
+        tools.record_stat("despertares")
+    except Exception:
+        pass
 
 
 def _get_model():
@@ -105,8 +129,12 @@ def _get_tiny():
     global _tiny
     if _tiny is None:
         from faster_whisper import WhisperModel
+        import stt
+        # ruta local del cache del usuario: en el .exe el bundle no trae
+        # los modelos y reventaba con NO_SUCHFILE
+        ruta = stt.ruta_modelo(getattr(config, "WAKE_WHISPER_MODEL", "tiny"))
         _tiny = WhisperModel(
-            getattr(config, "WAKE_WHISPER_MODEL", "tiny"),
+            ruta,
             device=config.WHISPER_DEVICE,
             compute_type="int8",
         )
@@ -170,8 +198,10 @@ def _tiny_texto(buffer):
     Con language fija y VAD: no gasta CPU en detección de idioma ni en
     tramos de puro ruido."""
     audio_f32 = buffer.astype(np.float32) / 32768.0
+    # vad_filter=False: el VAD silero no está en el bundle del .exe (NO_SUCHFILE);
+    # la ventana de wake ya viene filtrada por umbral de energía.
     segments, _ = _get_tiny().transcribe(
-        audio_f32, language=config.LANGUAGE, vad_filter=True, beam_size=1)
+        audio_f32, language=config.LANGUAGE, vad_filter=False, beam_size=1)
     return _normalizar(" ".join(s.text.strip() for s in segments))
 
 
@@ -313,11 +343,13 @@ def wait_for_wake():
         #    puede matar el hilo (mataba a NEXUS después de la 1ª orden)
         try:
             rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+            if amb == 0.0:
+                amb = rms          # sembrar el ambiente con el 1er chunk
             amb = amb * 0.999 + rms * 0.001     # fondo del cuarto, muy lento
             # el modelo onnx SOLO merece CPU cuando hay algo claramente
             # más fuerte que el ambiente (antes corría en cada chunk de
             # 80 ms aunque no hubiera nadie hablando)
-            if usar_onnx and rms >= max(30.0, amb * 1.5):
+            if usar_onnx and rms >= max(30.0, amb * 1.3):
                 score = _jarvis_score(model, chunk)
             else:
                 score = 0.0
@@ -346,7 +378,7 @@ def wait_for_wake():
                 buffer = buffer[-int(config.SAMPLE_RATE * 2.5):]
                 pico = max(pico * 0.92, rms)
                 ahora = time.time()
-                if (pico >= max(gate, amb * 3.0)
+                if (pico >= max(gate * 1.2, amb * 2.0)
                         and ahora - ultimo_whisper >= 1.0
                         and len(buffer) >= config.SAMPLE_RATE):
                     ultimo_whisper = ahora
@@ -408,6 +440,7 @@ def record_command():
     """
     stream, audio_queue = _make_stream()
     gate = gate_voz()
+    amb_r = 0.0                    # ambiente estimado del cuarto (media lenta)
     chunk_s = config.CHUNK_MS / 1000
     frames, heard_voice, silence_s, sin_audio = [], False, 0.0, 0.0
     _VIVO["texto"] = None
@@ -449,7 +482,12 @@ def record_command():
                 continue          # micro lento ≠ orden perdida
             sin_audio = 0.0
             rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
-            if rms >= gate:
+            if amb_r == 0.0:
+                amb_r = rms        # sembrar el ambiente con el 1er chunk
+            amb_r = amb_r * 0.98 + rms * 0.02
+            # puerta dinámica: el ruido del cuarto no cuenta como voz
+            gate_dyn = max(gate, amb_r * 1.5)
+            if rms >= gate_dyn:
                 heard_voice = True
                 silence_s = 0.0
                 frames.append(chunk)

@@ -9,6 +9,7 @@ Uso:  py -3.12 build_exe.py
 Sale: dist/nexus.exe  (con icono, metadatos de versión v1.0.0 y nombre
       «nexus»; probá con:  dist\\nexus.exe --version)
 """
+import os
 import re
 import shutil
 import subprocess
@@ -63,10 +64,33 @@ VSVersionInfo(
     return p
 
 
+def _bloqueado(path: Path) -> bool:
+    """True si el archivo está bloqueado (p. ej. el .exe corriendo ahora)."""
+    if not path.exists():
+        return False
+    try:
+        fd = os.open(path, os.O_RDWR)
+        os.close(fd)
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+
+
 def main():
     import version
     v = version.APP_VERSION
     print(f"== build nexus v{v} ==")
+
+    # si dist/nexus.exe está corriendo (bloqueado), el nuevo sale con
+    # versión en el nombre: el updater vigila «nexus*.exe» y el viejo se
+    # auto-actualiza solo al encontrarlo en su misma carpeta
+    nombre = "nexus"
+    destino = DIST / "nexus.exe"
+    if _bloqueado(destino):
+        nombre = f"nexus_v{v}"
+        print(f"dist/nexus.exe esta corriendo -> sale como {nombre}.exe")
 
     if SRC.exists():
         shutil.rmtree(SRC)
@@ -81,12 +105,13 @@ def main():
 
     vf = version_file(v)
     cmd = [sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm",
-           "--onefile", "--windowed", "--name", "nexus",
+           "--onefile", "--windowed", "--name", nombre,
            "--icon", str(SRC / "assets" / "nexus.ico"),
            "--version-file", str(vf),
            "--distpath", str(DIST), "--workpath", str(BUILD / "pyinst"),
            "--specpath", str(BUILD),
            "--add-data", f"{SRC / 'web'};web",
+           "--collect-all", "winsdk",     # SMTC (música: Dopamine/Spotify…)
            "--log-level", "WARN"]
     for h in HIDDEN:
         cmd += ["--hidden-import", h]
@@ -97,9 +122,12 @@ def main():
     if r.returncode != 0:
         print("BUILD FALLÓ")
         sys.exit(r.returncode)
-    exe = DIST / "nexus.exe"
-    print(f"OK → {exe}  ({exe.stat().st_size / 1e6:.0f} MB)")
+    exe = DIST / f"{nombre}.exe"
+    print(f"OK -> {exe}  ({exe.stat().st_size / 1e6:.0f} MB)")
     print(f"probalo:  {exe} --version")
+    if nombre != "nexus" and not _bloqueado(destino):
+        shutil.copy2(exe, destino)
+        print(f"copiado también a {destino}")
 
 
 if __name__ == "__main__":

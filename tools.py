@@ -129,6 +129,307 @@ def get_date():
     return f"Hoy es {dias[hoy.weekday()]} {hoy.day} de {meses[hoy.month - 1]} de {hoy.year}."
 
 
+CLIMA_CACHE = Path.home() / "nexus_clima.json"
+
+
+def get_weather():
+    """Clima actual con caché de 10 min (wttr.in, sin API key).
+    Devuelve un texto corto para leer en voz alta."""
+    ahora = time.time()
+    try:
+        datos = _leer_json(CLIMA_CACHE, {})
+        if datos.get("ts", 0) > ahora - 600 and datos.get("texto"):
+            return datos["texto"]
+    except Exception:
+        pass
+    try:
+        import urllib.request
+        import config
+        ciudad = getattr(config, "CITY", "") or ""
+        url = f"https://wttr.in/{ciudad}?format=j1" if ciudad \
+            else "https://wttr.in/?format=j1"
+        req = urllib.request.Request(url, headers={"User-Agent": "curl/8"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        c = j["current_condition"][0]
+        lugar = j.get("nearest_area", [{}])[0].get("areaName", [{}])[0] \
+            .get("value", "")
+        desc = c["weatherDesc"][0]["value"]
+        temp = c["temp_C"]
+        sens = c["FeelsLikeC"]
+        hum = c["humidity"]
+        viento = c["windKmph"]
+        texto = (f"En {lugar or 'tu zona'} hay {temp} grados, {desc.lower()}, "
+                 f"sensación de {sens} grados, humedad {hum} por ciento y "
+                 f"viento de {viento} kilómetros por hora.")
+        _guardar_json(CLIMA_CACHE, {"ts": ahora, "texto": texto})
+        return texto
+    except Exception:
+        return "No pude consultar el clima ahora (sin internet o wttr.in caído)."
+
+
+_ICONOS_CLIMA = [
+    ("despejado", "☀️"), ("soleado", "☀️"), ("clear", "☀️"),
+    ("parcial", "⛅"), ("nublado", "☁️"), ("nube", "☁️"), ("overcast", "☁️"),
+    ("niebla", "🌫️"), ("neblina", "🌫️"), ("niebla", "🌫️"),
+    ("lluvia", "🌧️"), ("drizzle", "🌦️"), ("chubasco", "🌧️"), ("aguacero", "🌧️"),
+    ("nieve", "🌨️"), ("granizo", "🌨️"), ("tormenta", "⛈️"), ("trueno", "⛈️")]
+
+
+def _icono_clima(desc):
+    d = (desc or "").lower()
+    for k, ic in _ICONOS_CLIMA:
+        if k in d:
+            return ic
+    return "🌤️"
+
+
+def weather_data():
+    """Clima actual como dict (para la tarjeta de Inicio del panel).
+    Mismo caché de 10 min que get_weather."""
+    ahora = time.time()
+    try:
+        datos = _leer_json(CLIMA_CACHE, {})
+        if datos.get("ts", 0) > ahora - 600 and datos.get("data"):
+            return datos["data"]
+    except Exception:
+        pass
+    try:
+        import urllib.request
+        import config
+        ciudad = getattr(config, "CITY", "") or ""
+        url = f"https://wttr.in/{ciudad}?format=j1" if ciudad \
+            else "https://wttr.in/?format=j1"
+        req = urllib.request.Request(url, headers={"User-Agent": "curl/8"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        c = j["current_condition"][0]
+        lugar = j.get("nearest_area", [{}])[0].get("areaName", [{}])[0] \
+            .get("value", "")
+        desc = c["weatherDesc"][0]["value"]
+        data = {"lugar": lugar or "Tu zona", "temp": c["temp_C"],
+                "desc": desc, "icono": _icono_clima(desc),
+                "sens": c["FeelsLikeC"], "hum": c["humidity"],
+                "viento": c["windKmph"]}
+        # refresca también el texto cacheado de get_weather
+        texto = (f"En {data['lugar']} hay {data['temp']} grados, "
+                 f"{data['desc'].lower()}, sensación de {data['sens']} grados, "
+                 f"humedad {data['hum']} por ciento y viento de "
+                 f"{data['viento']} kilómetros por hora.")
+        _guardar_json(CLIMA_CACHE, {"ts": ahora, "texto": texto, "data": data})
+        return data
+    except Exception:
+        return {"lugar": "", "temp": "", "desc": "Sin datos de clima",
+                "icono": "🌫️", "sens": "", "hum": "", "viento": "",
+                "error": "sin internet o wttr.in caído"}
+
+
+# ══════════ MÚSICA: SMTC (Dopamine, Spotify, Chrome, lo que sea) ══════
+
+PORTADA_PATH = Path(tempfile.gettempdir()) / "nexus_portada.jpg"
+
+
+def _run_aw(op, timeout=10.0):
+    """Ejecuta una IAsyncOperation de WinRT (winsdk) con asyncio:
+    hay que await-earla dentro de una coroutine, asyncio.run(op) solo
+    acepta coroutines nativas.
+
+    Va en un hilo worker con timeout: dentro del .exe congelado (sin
+    message loop) request_async() puede quedarse colgado para siempre y
+    eso congelaría la llamada de la UI; aquí peor caso devuelve TimeoutError
+    tras `timeout` segundos y el llamador responde con un error limpio."""
+    import asyncio
+    import queue as _q
+    import threading as _th
+    async def _w():
+        return await op
+    q = _q.Queue()
+    def _job():
+        try:
+            q.put((True, asyncio.run(_w())))
+        except BaseException as e:
+            q.put((False, e))
+    # hilo DAEMON: si la operación WinRT se queda colgada para siempre,
+    # el proceso aun puede terminar (un hilo no-daemon bloquearía el exit)
+    _th.Thread(target=_job, daemon=True).start()
+    ok, val = q.get(timeout=timeout)
+    if not ok:
+        raise val
+    return val
+
+
+def _smtc_manager():
+    """El gestor global de sesiones de media de Windows (SMTC)."""
+    from winsdk.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager as M)
+    return _run_aw(M.request_async(), timeout=8.0)
+
+
+def _leer_portada(ref):
+    """La portada (thumbnail) de la sesión, guardada en disco para la UI."""
+    if ref is None:
+        return ""
+    try:
+        import asyncio
+        from winsdk.windows.storage.streams import DataReader
+        stream = _run_aw(ref.open_read_async(), timeout=3.0)
+        rd = DataReader(stream)
+        data = b""
+        while True:
+            n = _run_aw(rd.load_async(65536), timeout=3.0)
+            if not n:
+                break
+            data += bytes(rd.read_bytes(n))
+        if data[:3] == b"\xff\xd8\xff" or data[:4] == b"RIFF" or data[:4] == b"\x89PNG":
+            PORTADA_PATH.write_bytes(data)
+            return str(PORTADA_PATH)
+        # a veces llega como BMP u otro: igual la guardamos
+        if len(data) > 200:
+            PORTADA_PATH.write_bytes(data)
+            return str(PORTADA_PATH)
+    except Exception:
+        pass
+    return ""
+
+
+def _sesion_actual(mgr):
+    """La sesión de verdad: get_current_session() a veces devuelve una
+    sesión fantasma (p. ej. una pestaña de Chrome en pausa) aunque otra
+    app (Dopamine, Spotify) esté reproduciendo. Recorremos TODAS las
+    sesiones y elegimos la que esté playing/paused, prefiriendo la que
+    tenga título."""
+    try:
+        sesiones = list(mgr.get_sessions())
+    except Exception:
+        sesiones = []
+    candidatas = []
+    for s in sesiones:
+        try:
+            st = int(s.get_playback_info().playback_status)
+        except Exception:
+            continue
+        if st not in (4, 5):      # 4=playing, 5=paused
+            continue
+        titulo = ""
+        try:
+            props = _run_aw(s.try_get_media_properties_async())
+            titulo = props.title or ""
+        except Exception:
+            pass
+        try:
+            app = s.source_app_user_model_id or ""
+        except Exception:
+            app = ""
+        candidatas.append((st == 4, bool(titulo), app, s))
+    if candidatas:
+        # 1º la que está sonando, 2º la que tiene título, 3º por app
+        candidatas.sort(key=lambda c: (not c[0], not c[1]))
+        return candidatas[0][3]
+    try:
+        return mgr.get_current_session()
+    except Exception:
+        return None
+
+
+def music_info():
+    """Lo que suena AHORA en cualquier app con SMTC (Dopamine, Spotify…):
+    título, artista, álbum, portada, estado y progreso. Para la UI y para
+    que NEXUS hable de la música."""
+    try:
+        mgr = _smtc_manager()
+        s = _sesion_actual(mgr)
+        if s is None:
+            return {"sonando": False, "titulo": "", "artista": "", "album": "",
+                    "estado": "stopped", "pos": 0, "dur": 0, "portada": "",
+                    "app": ""}
+        props = _run_aw(s.try_get_media_properties_async())
+        estados = {0: "closed", 1: "opened", 2: "changing", 3: "stopped",
+                   4: "playing", 5: "paused"}
+        est = estados.get(int(s.get_playback_info().playback_status), "stopped")
+        pos = dur = 0
+        try:
+            tl = s.get_timeline_properties()
+            pos = tl.position.total_seconds()
+            dur = tl.end_time.total_seconds()
+        except Exception:
+            pass
+        app = ""
+        try:
+            app = s.source_app_user_model_id
+        except Exception:
+            pass
+        return {"sonando": est in ("playing", "paused", "changing"),
+                "titulo": props.title or "", "artista": props.artist or "",
+                "album": props.album_title or "", "estado": est,
+                "pos": round(pos, 1), "dur": round(dur, 1),
+                "portada": _leer_portada(props.thumbnail), "app": app or ""}
+    except Exception as exc:
+        return {"sonando": False, "error": f"{type(exc).__name__}: {exc}",
+                "titulo": "", "artista": "", "album": "", "estado": "stopped",
+                "pos": 0, "dur": 0, "portada": "", "app": ""}
+
+
+def music_control(accion):
+    """Controla lo que suena (SMTC): play, pause, toggle, next, prev, stop."""
+    a = (accion or "").lower()
+    try:
+        mgr = _smtc_manager()
+        s = _sesion_actual(mgr)
+        if s is None:
+            return "No hay nada sonando ahora, señor."
+        import asyncio
+        if a in ("play", "reproducir", "reanudar"):
+            _run_aw(s.try_play_async())
+        elif a in ("pause", "pausar"):
+            _run_aw(s.try_pause_async())
+        elif a in ("toggle", "play_pause", "cambia", "play/pause"):
+            _run_aw(s.try_toggle_play_pause_async())
+        elif a in ("next", "siguiente", "salta", "salto"):
+            _run_aw(s.try_skip_next_async())
+        elif a in ("prev", "previous", "anterior", "vuelve"):
+            _run_aw(s.try_skip_previous_async())
+        elif a in ("stop", "parar", "stop"):
+            _run_aw(s.try_stop_async())
+        else:
+            return f"Acción de música desconocida: {accion}"
+        time.sleep(0.4)
+        return music_info()
+    except Exception as exc:
+        return f"No pude controlar la música: {type(exc).__name__}: {exc}"
+
+
+def list_music_sessions():
+    """Diagnóstico: todas las sesiones SMTC que ve Windows ahora mismo
+    (app, título, estado). Sirve para comprobar que Dopamine/Spotify/
+    Chrome exponen su música («qué apps de música ves sonando»)."""
+    estados = {0: "closed", 1: "opened", 2: "changing", 3: "stopped",
+               4: "playing", 5: "paused"}
+    try:
+        mgr = _smtc_manager()
+        out = []
+        for s in mgr.get_sessions():
+            try:
+                st = estados.get(int(s.get_playback_info().playback_status),
+                                 "?")
+            except Exception:
+                st = "?"
+            app = ""
+            try:
+                app = s.source_app_user_model_id or ""
+            except Exception:
+                pass
+            titulo = ""
+            try:
+                props = _run_aw(s.try_get_media_properties_async())
+                titulo = props.title or ""
+            except Exception:
+                pass
+            out.append({"app": app, "titulo": titulo, "estado": st})
+        return out
+    except Exception as exc:
+        return f"error: {type(exc).__name__}: {exc}"
+
+
 def open_app(name):
     original = name.strip().lower()
     exe = APP_ALIASES.get(original, original)
@@ -814,6 +1115,10 @@ def complete_task(match):
         {"texto": hecha, "fecha": datetime.date.today().isoformat()})
     _guardar_json(TAREAS_PATH, datos)
     _aviso("✓ Hecho")
+    try:
+        record_stat("tareas")
+    except Exception:
+        pass
     _registrar_undo(f"completar «{hecha}»",
                     lambda: (_guardar_json(TAREAS_PATH, _recuperar_tarea(hecha)),
                              _aviso("Deshago ✓")))
@@ -964,6 +1269,10 @@ def check_habit(name, count=1):
     h.setdefault("dias", {})[hoy] = nuevo
     _guardar_json(HABITOS_PATH, datos)
     _aviso("✓ Registrado")
+    try:
+        record_stat("habitos")
+    except Exception:
+        pass
     _registrar_undo(f"registro de «{h['nombre']}»", lambda: _retroceder_habito(clave))
     meta = h["meta"]
     racha = _racha_habito(h)
@@ -1079,6 +1388,10 @@ def focus(minutes):
         _FOCO["cancelar"].set()       # reemplaza el temporizador anterior
     _FOCO["cancelar"] = cancelar
     _FOCO["total"] = minutos * 60          # el anillo del panel lo usa
+    try:
+        record_stat("foco_min", minutos)
+    except Exception:
+        pass
     threading.Thread(target=_correr_foco, args=(minutos, cancelar),
                      daemon=True).start()
     _registrar_undo(f"enfoque de {minutos} min",
@@ -1259,6 +1572,367 @@ def github_push(folder, repo="", message=""):
             f"«{rama}» a {destino}. Enhorabuena, señor.")
 
 
+# ═══════════ VENTANAS: listar, traer al frente, minimizar todo ═══════
+def list_windows():
+    """Ventanas abiertas con título (para «ponme Chrome delante»)."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    out = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, l):
+        if u.IsWindowVisible(h):
+            buf = ctypes.create_unicode_buffer(256)
+            if u.GetWindowTextW(h, buf, 256) and buf.value.strip():
+                pid = wintypes.DWORD()
+                u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                app = ""
+                try:
+                    ph = k.OpenProcess(0x0410, False, pid.value)  # QUERY|VM_READ
+                    if ph:
+                        b = ctypes.create_unicode_buffer(256)
+                        sz = wintypes.DWORD(256)
+                        if k.QueryFullProcessImageNameW(ph, 0, b, ctypes.byref(sz)):
+                            app = Path(b.value).name
+                        k.CloseHandle(ph)
+                except Exception:
+                    pass
+                out.append({"titulo": buf.value.strip(), "app": app})
+        return True
+
+    u.EnumWindows(cb, 0)
+    vistos = set()
+    res = []
+    for w in out:
+        if w["titulo"] not in vistos:
+            vistos.add(w["titulo"])
+            res.append(w)
+    return res[:40]
+
+
+def focus_window(titulo):
+    """Pone al frente la ventana cuyo título contenga «titulo»."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    t = (titulo or "").strip().lower()
+    if not t:
+        return "¿Qué ventana, señor?"
+    objetivo = [None]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, l):
+        buf = ctypes.create_unicode_buffer(256)
+        if u.IsWindowVisible(h) and u.GetWindowTextW(h, buf, 256) \
+                and t in buf.value.lower():
+            objetivo[0] = h
+            return False
+        return True
+
+    u.EnumWindows(cb, 0)
+    if not objetivo[0]:
+        return f"No encontré ninguna ventana con «{titulo}»."
+    h = objetivo[0]
+    u.ShowWindow(h, 9)          # SW_RESTORE
+    u.SetForegroundWindow(h)
+    buf = ctypes.create_unicode_buffer(256)
+    u.GetWindowTextW(h, buf, 256)
+    return f"Listo, señor: «{buf.value}» está delante."
+
+
+def minimize_all():
+    """Minimiza todas las ventanas (equivalente a Win+M)."""
+    import ctypes
+    u = ctypes.windll.user32
+    shell = u.GetShellWindow()
+    u.SendMessageW(shell, 0x0111, 419, 0)   # WM_COMMAND / SC_MINIMIZEALL
+    return "Todas las ventanas minimizadas."
+
+
+# ═══════════ MODO FOCO: volumen bajo + música pausada ═══════════════
+FOCO_PATH = Path.home() / "nexus_foco.json"
+
+
+def modo_foco(on):
+    """Modo concentración: baja el volumen y pausa lo que suena."""
+    on = bool(on)
+    if on:
+        try:
+            set_volume(15)
+        except Exception:
+            pass
+        try:
+            music_control("pause")
+        except Exception:
+            pass
+    else:
+        try:
+            set_volume(60)
+        except Exception:
+            pass
+    _guardar_json(FOCO_PATH, {"on": on, "ts": time.time()})
+    return ("Modo foco ACTIVADO: volumen al 15 por ciento y música pausada."
+            if on else "Modo foco desactivado: volumen al 60 por ciento.")
+
+
+# ═══════════ NOTAS / DIARIO ═════════════════════════════════════════
+NOTAS_PATH = Path.home() / "nexus_notas.json"
+
+
+def add_note(texto):
+    """Anota algo en el diario con fecha y hora."""
+    t = (texto or "").strip()
+    if not t:
+        return "¿Qué anoto, señor?"
+    notas = _leer_json(NOTAS_PATH, [])
+    if not isinstance(notas, list):
+        notas = []
+    entrada = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
+               "texto": t}
+    notas.append(entrada)
+    _guardar_json(NOTAS_PATH, notas[-200:])     # tope de 200 notas
+    try:
+        record_stat("notas")
+    except Exception:
+        pass
+    return f"Anotado: «{t}»."
+
+
+def list_notes(n=30):
+    notas = _leer_json(NOTAS_PATH, [])
+    if not isinstance(notas, list):
+        return []
+    return list(reversed(notas))[:n]
+
+
+def search_notes(q):
+    q = (q or "").lower()
+    return [n for n in list_notes(200) if q in (n.get("texto") or "").lower()]
+
+
+# ═══════════ RUTINAS automatizadas (un paso por línea) ══════════════
+RUTINAS_PATH = Path.home() / "nexus_rutinas.json"
+
+_RUTINAS_FABRICA = {
+    "mañana": ["decir Buenos días, señor. Qué gusto verlo.",
+               "abrir chrome",
+               "buscar noticias de hoy en Colombia"],
+    "trabajo": ["foco on", "abrir vscode", "volumen 30",
+                "decir Modo trabajo: enfoque activado y VS Code al frente."],
+    "noche": ["volumen 25", "musica pause",
+              "decir Buenas noches, señor. Que descanse."],
+}
+
+
+def list_routines():
+    r = dict(_RUTINAS_FABRICA)
+    r.update(_leer_json(RUTINAS_PATH, {}))
+    return r
+
+
+def guardar_rutina(nombre, texto):
+    nombre = (nombre or "").strip().lower()
+    if not nombre:
+        return "Ponle nombre a la rutina."
+    pasos = [l.strip() for l in (texto or "").splitlines()
+             if l.strip() and not l.strip().startswith("#")]
+    if not pasos:
+        return "La rutina quedó vacía."
+    rutinas = _leer_json(RUTINAS_PATH, {})
+    rutinas[nombre] = pasos
+    _guardar_json(RUTINAS_PATH, rutinas)
+    return f"Rutina «{nombre}» guardada con {len(pasos)} pasos."
+
+
+def borrar_rutina(nombre):
+    rutinas = _leer_json(RUTINAS_PATH, {})
+    if (nombre or "").lower() in rutinas:
+        del rutinas[nombre.lower()]
+        _guardar_json(RUTINAS_PATH, rutinas)
+        return f"Rutina «{nombre}» eliminada."
+    return f"No existe la rutina «{nombre}»."
+
+
+def _ejecutar_paso(p):
+    """Un paso de rutina: «decir …», «abrir …», «web …», «buscar …»,
+    «volumen N», «musica X», «nota …», «ventana …», «foco on/off», «esperar N»."""
+    pl = p.strip().lower()
+    try:
+        if pl.startswith("decir "):
+            import tts
+            tts.speak(p[6:])
+            return f"dicho: {p[6:]}"
+        if pl.startswith("abrir "):
+            return str(open_app(p[6:]))
+        if pl.startswith("web "):
+            return str(open_website(p[4:]))
+        if pl.startswith("buscar "):
+            return str(search_online(p[7:]))[:120]
+        if pl.startswith("volumen "):
+            return str(set_volume(int(pl.split()[1])))
+        if pl.startswith("musica "):
+            return str(music_control(pl.split(None, 1)[1]))[:120]
+        if pl.startswith("nota "):
+            return str(add_note(p[5:]))
+        if pl.startswith("ventana "):
+            return str(focus_window(p[8:]))
+        if pl in ("foco on", "foco off"):
+            return str(modo_foco(pl == "foco on"))
+        if pl.startswith("esperar "):
+            time.sleep(min(60, float(pl.split()[1])))
+            return f"esperé {pl.split()[1]} s"
+        if pl == "minimizar":
+            return str(minimize_all())
+        if pl.startswith("tarea "):
+            return str(add_task(p[6:]))
+        return f"paso desconocido: «{p}»"
+    except Exception as exc:
+        return f"falló «{p}»: {type(exc).__name__}: {exc}"
+
+
+def run_routine(nombre, dry=False):
+    """Ejecuta una rutina paso a paso. dry=True solo la lista (pruebas)."""
+    nombre = (nombre or "").strip().lower()
+    rutinas = list_routines()
+    pasos = rutinas.get(nombre)
+    if pasos is None:
+        return (f"No tengo una rutina «{nombre}». "
+                f"Disponibles: {', '.join(sorted(rutinas)) or 'ninguna'}.")
+    if dry:
+        return "DRY RUN «%s» (%d pasos):\n" % (nombre, len(pasos)) + "\n".join(
+            f"  {i+1}. {p}" for i, p in enumerate(pasos))
+    resultados = []
+    for p in pasos:
+        resultados.append(_ejecutar_paso(p))
+        time.sleep(0.25)
+    return f"Rutina «{nombre}» terminada ({len(pasos)} pasos)."
+
+
+# ═══════════ PORTAPAPELES con historial ═════════════════════════════
+CLIP_PATH = Path.home() / "nexus_clipboard.json"
+
+
+def _clip_api():
+    """user32/kernel32 con argtypes bien puestos (en 64-bit, sin ellos
+    los HANDLE se truncan a 32 bits y GlobalLock revienta)."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    u.OpenClipboard.argtypes = [wintypes.HWND]
+    u.OpenClipboard.restype = wintypes.BOOL
+    u.GetClipboardData.argtypes = [wintypes.UINT]
+    u.GetClipboardData.restype = wintypes.HANDLE
+    u.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u.SetClipboardData.restype = wintypes.HANDLE
+    u.EmptyClipboard.restype = wintypes.BOOL
+    u.CloseClipboard.restype = wintypes.BOOL
+    k.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k.GlobalLock.restype = wintypes.LPVOID
+    k.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k.GlobalUnlock.restype = wintypes.BOOL
+    k.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k.GlobalAlloc.restype = wintypes.HGLOBAL
+    return u, k
+
+
+def get_clipboard():
+    """Lee el portapapeles (texto) sin modificarlo."""
+    import ctypes
+    u, k = _clip_api()
+    if not u.OpenClipboard(0):
+        return ""
+    try:
+        h = u.GetClipboardData(13)          # CF_UNICODETEXT
+        if not h:
+            return ""
+        ptr = k.GlobalLock(h)
+        if not ptr:
+            return ""
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+
+
+def set_clipboard(texto):
+    """Pone texto al portapapeles."""
+    import ctypes
+    u, k = _clip_api()
+    if not u.OpenClipboard(0):
+        return False
+    try:
+        u.EmptyClipboard()
+        if not str(texto):
+            return True                            # clipboard vacío
+        data = (str(texto) + "\0").encode("utf-16-le")
+        h = k.GlobalAlloc(0x0002, len(data))      # GMEM_MOVEABLE
+        if not h:
+            return False
+        ptr = k.GlobalLock(h)
+        if not ptr:
+            return False
+        ctypes.memmove(ptr, data, len(data))
+        k.GlobalUnlock(h)
+        u.SetClipboardData(13, h)
+        return True
+    finally:
+        u.CloseClipboard()
+
+
+def clip_save(texto):
+    """Guarda el portapapeles en el historial (máx 20, sin repetir seguidas)."""
+    t = (texto or "").strip()
+    if not t:
+        return
+    hist = _leer_json(CLIP_PATH, [])
+    if not isinstance(hist, list):
+        hist = []
+    if hist and hist[0] == t:
+        return
+    hist.insert(0, t)
+    _guardar_json(CLIP_PATH, hist[:20])
+
+
+def clipboard_history(n=20):
+    hist = _leer_json(CLIP_PATH, [])
+    return hist[:n] if isinstance(hist, list) else []
+
+
+# ═══════════ ESTADÍSTICAS de uso (para la tarjeta «Tu día») ═════════
+STATS_PATH = Path.home() / "nexus_stats.json"
+
+
+def record_stat(evento, n=1):
+    """Suma 1 (o n) al contador de hoy: despertares, tareas, foco_min…"""
+    datos = _leer_json(STATS_PATH, {})
+    hoy = datetime.date.today().isoformat()
+    datos.setdefault(evento, {})
+    datos[evento][hoy] = int(datos[evento].get(hoy, 0)) + int(n)
+    for ev in datos:   # conserva solo desde el mes actual
+        datos[ev] = {k: v for k, v in datos[ev].items() if k >= hoy[:8]}
+    _guardar_json(STATS_PATH, datos)
+    return datos[evento][hoy]
+
+
+def get_stats(dias=7):
+    """Serie de los últimos N días por evento + totales de hoy."""
+    datos = _leer_json(STATS_PATH, {})
+    hoy = datetime.date.today()
+    dias_lista = [(hoy - datetime.timedelta(days=i)).isoformat()
+                  for i in range(dias - 1, -1, -1)]
+    eventos = {}
+    for ev, por_dia in datos.items():
+        eventos[ev] = [int(por_dia.get(d, 0)) for d in dias_lista]
+    hoy_d = hoy.isoformat()
+    totales = {ev: int((datos.get(ev) or {}).get(hoy_d, 0)) for ev in datos}
+    return {"dias": dias_lista, "eventos": eventos, "hoy": totales}
+
+
 # ═══════════════════════ Esquemas para el LLM ═══════════════════════
 
 TOOLS_JSON = [
@@ -1268,6 +1942,104 @@ TOOLS_JSON = [
     {"type": "function", "function": {
         "name": "get_date", "description": "Fecha de hoy: día de la semana, día, mes y año.",
         "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "get_weather", "description": "Clima actual en la ciudad del usuario (temperatura, descripción, humedad, viento). Caché de 10 min.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "weather_data", "description": "Clima actual como datos estructurados (lugar, temp, icono, humedad, viento) para mostrar en pantalla.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "music_info", "description": "Qué suena ahora en el PC (Dopamine, Spotify, Chrome...): título, artista, álbum, portada, estado (playing/paused) y progreso en segundos.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "music_control", "description": "Controla la música que suena en el PC vía SMTC: play, pause, toggle, next (siguiente), prev (anterior), stop.",
+        "parameters": {"type": "object",
+                       "properties": {"accion": {"type": "string",
+                                                 "enum": ["play", "pause", "toggle", "next", "prev", "stop"],
+                                                 "description": "Acción sobre la reproducción actual"}},
+                       "required": ["accion"]}}},
+    {"type": "function", "function": {
+        "name": "list_music_sessions", "description": "Diagnóstico: todas las sesiones de música (SMTC) que Windows ve ahora: app, título y estado (playing/paused/stopped). Úsalo para comprobar que el reproductor (Dopamine, Spotify, Chrome…) expone su música.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "list_windows", "description": "Lista las ventanas abiertas ahora con su título (para luego traer una al frente).",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "focus_window", "description": "Pone al frente (trae) la ventana cuyo título contenga el texto dado: «ponme Chrome delante», «trae Spotify».",
+        "parameters": {"type": "object",
+                       "properties": {"titulo": {"type": "string", "description": "Parte del título de la ventana"}},
+                       "required": ["titulo"]}}},
+    {"type": "function", "function": {
+        "name": "minimize_all", "description": "Minimiza todas las ventanas (como Win+M).",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "modo_foco", "description": "Modo concentración: baja el volumen del sistema y pausa la música (on=true) o lo restaura (on=false).",
+        "parameters": {"type": "object",
+                       "properties": {"on": {"type": "boolean"}},
+                       "required": ["on"]}}},
+    {"type": "function", "function": {
+        "name": "add_note", "description": "Anota algo en el diario/notas de Dante con fecha y hora (ej: «anota que…», «qué anoté ayer» → list_notes/search_notes).",
+        "parameters": {"type": "object",
+                       "properties": {"texto": {"type": "string"}},
+                       "required": ["texto"]}}},
+    {"type": "function", "function": {
+        "name": "list_notes", "description": "Las últimas notas del diario de Dante, de más reciente a más vieja.",
+        "parameters": {"type": "object",
+                       "properties": {"n": {"type": "integer"}},
+                       "required": []}}},
+    {"type": "function", "function": {
+        "name": "search_notes", "description": "Busca texto en las notas/diario de Dante (ej: «qué anoté sobre el proyecto X»).",
+        "parameters": {"type": "object",
+                       "properties": {"q": {"type": "string"}},
+                       "required": ["q"]}}},
+    {"type": "function", "function": {
+        "name": "list_routines", "description": "Las rutinas automatizadas disponibles («mañana», «trabajo», «noche»…).",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "run_routine", "description": "Ejecuta una rutina automatizada paso a paso («corre la rutina mañana», «modo trabajo»).",
+        "parameters": {"type": "object",
+                       "properties": {"nombre": {"type": "string"},
+                                      "dry": {"type": "boolean", "description": "Si es true solo lista los pasos sin ejecutarlos"}},
+                       "required": ["nombre"]}}},
+    {"type": "function", "function": {
+        "name": "guardar_rutina", "description": "Crea o reemplaza una rutina: nombre + pasos (uno por línea: decir …, abrir …, web …, buscar …, volumen N, musica play|pause|next|prev, nota …, ventana …, foco on|off, esperar N, minimizar, tarea …).",
+        "parameters": {"type": "object",
+                       "properties": {"nombre": {"type": "string"},
+                                      "texto": {"type": "string", "description": "Pasos, uno por línea"}},
+                       "required": ["nombre", "texto"]}}},
+    {"type": "function", "function": {
+        "name": "borrar_rutina", "description": "Borra una rutina guardada.",
+        "parameters": {"type": "object",
+                       "properties": {"nombre": {"type": "string"}},
+                       "required": ["nombre"]}}},
+    {"type": "function", "function": {
+        "name": "get_clipboard", "description": "Lee lo que Dante tiene copiado ahora en el portapapeles.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
+        "name": "clipboard_history", "description": "El historial reciente del portapapeles (lo que se fue copiando).",
+        "parameters": {"type": "object",
+                       "properties": {"n": {"type": "integer"}},
+                       "required": []}}},
+    {"type": "function", "function": {
+        "name": "set_clipboard", "description": "Pega de nuevo algo del historial: pone el texto en el portapapeles («pégame lo que copié de X»).",
+        "parameters": {"type": "object",
+                       "properties": {"texto": {"type": "string"}},
+                       "required": ["texto"]}}},
+    {"type": "function", "function": {
+        "name": "get_stats", "description": "Estadísticas de uso de NEXUS de los últimos días (despertares, tareas hechas, minutos de foco, notas…): «¿cómo voy esta semana?».",
+        "parameters": {"type": "object",
+                       "properties": {"dias": {"type": "integer"}},
+                       "required": []}}},
+    {"type": "function", "function": {
+        "name": "record_stat", "description": "Anota un evento de uso (p. ej. «tarea hecha», «nota creada») para las estadísticas. Uso interno, pero sirve para registrar logros del usuario.",
+        "parameters": {"type": "object",
+                       "properties": {"evento": {"type": "string"}},
+                       "required": ["evento"]}}},
+    {"type": "function", "function": {
+        "name": "clip_save", "description": "Guarda un texto en el historial del portapapeles de NEXUS (uso interno del vigía).",
+        "parameters": {"type": "object",
+                       "properties": {"texto": {"type": "string"}},
+                       "required": ["texto"]}}},
     {"type": "function", "function": {
         "name": "open_app",
         "description": "Abre una aplicación: chrome, vscode, spotify, discord, whatsapp, calculadora, notepad, paint, word, excel, minecraft, configuración...",
@@ -1499,6 +2271,28 @@ TOOLS_JSON = [
 _IMPLEMENTATIONS = {
     "get_time": lambda a: get_time(),
     "get_date": lambda a: get_date(),
+    "get_weather": lambda a: get_weather(),
+    "weather_data": lambda a: weather_data(),
+    "music_info": lambda a: music_info(),
+    "music_control": lambda a: music_control(a.get("accion", "")),
+    "list_music_sessions": lambda a: list_music_sessions(),
+    "list_windows": lambda a: list_windows(),
+    "focus_window": lambda a: focus_window(a.get("titulo", "")),
+    "minimize_all": lambda a: minimize_all(),
+    "modo_foco": lambda a: modo_foco(bool(a.get("on", True))),
+    "add_note": lambda a: add_note(a.get("texto", "")),
+    "list_notes": lambda a: list_notes(int(a.get("n", 30) or 30)),
+    "search_notes": lambda a: search_notes(a.get("q", "")),
+    "list_routines": lambda a: list_routines(),
+    "run_routine": lambda a: run_routine(a.get("nombre", ""), bool(a.get("dry", False))),
+    "guardar_rutina": lambda a: guardar_rutina(a.get("nombre", ""), a.get("texto", "")),
+    "borrar_rutina": lambda a: borrar_rutina(a.get("nombre", "")),
+    "get_clipboard": lambda a: get_clipboard(),
+    "clipboard_history": lambda a: clipboard_history(int(a.get("n", 20) or 20)),
+    "set_clipboard": lambda a: set_clipboard(a.get("texto", "")),
+    "get_stats": lambda a: get_stats(int(a.get("dias", 7) or 7)),
+    "record_stat": lambda a: record_stat(a.get("evento", "evento")),
+    "clip_save": lambda a: clip_save(a.get("texto", "")),
     "open_app": lambda a: open_app(a["name"]),
     "open_website": lambda a: open_website(a.get("url", "")),
     "search_web": lambda a: search_web(a.get("query", "")),
@@ -1550,11 +2344,19 @@ _IMPLEMENTATIONS = {
 
 
 def execute(name, args):
-    """Punto único de ejecución de herramientas; siempre devuelve texto."""
+    """Punto único de ejecución de herramientas; siempre devuelve texto.
+    Las listas/dicts salen como JSON (así el JS del panel los parsea
+    con JSON.parse y el LLM igual los lee bien)."""
     funcion = _IMPLEMENTATIONS.get(name)
     if funcion is None:
         return f"Herramienta desconocida: {name}"
     try:
-        return str(funcion(args or {}))
+        r = funcion(args or {})
+        if isinstance(r, str):
+            return r
+        try:
+            return json.dumps(r, ensure_ascii=False)
+        except Exception:
+            return str(r)
     except Exception as exc:
         return f"Error ejecutando {name}: {exc}"

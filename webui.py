@@ -31,12 +31,172 @@ except Exception:
     pass
 
 ANCHO = 800                     # tamaño base (referencia; el real sale de _tam_panel())
-ALTO_NOTCH = 88                 # ventana del notch: FIJA y holgada para que la
-                                # pastilla escalada (hasta 220%) no se corte
-ALTO_PANEL = 500                # alto base del panel (el real sale de _tam_panel())
-ANCHO_NOTCH = 720               # idem en ancho (la isla escala con notch_s)
+# La ventana del notch es EXACTAMENTE el tamaño real de la pastilla.
+# El ALTO sale del alto real de la barra de tareas (el «dock»), así la
+# pastilla queda proporcionada a ella; el ancho es base 252 lógicos.
+# Redimensionar en caliente rompe la transparencia de WebView2 (probado:
+# queda opaca) y recrear ventanas cuelga pywebview → el notch_s nuevo se
+# aplica al REINICIAR (como el tamaño del panel); mientras, la región
+# (SetWindowRgn) deja la hitbox igual a la pastilla.
+NOTCH_BASE_ANCHO = 252
+NOTCH_BASE_ALTO = 42             # fallback si no se puede leer la taskbar
 
-CHAT = []                       # la conversación, para el panel web
+
+def _alto_dock():
+    """Alto en px FÍSICOS de la barra de tareas (el «dock»): primero
+    SHAppBarMessage y, si el shell no la registra como appbar, midiendo
+    la ventana Shell_TrayWnd. 0 si no se pudo leer."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class APPBARDATA(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND),
+                        ("uCallbackMessage", wintypes.UINT),
+                        ("uEdge", wintypes.UINT), ("rc", wintypes.RECT),
+                        ("lParam", wintypes.LPARAM)]
+
+        abd = APPBARDATA()
+        abd.cbSize = ctypes.sizeof(APPBARDATA)
+        abd.uEdge = 3                      # ABE_BOTTOM
+        r = ctypes.windll.shell32.SHAppBarMessage(0x00000007,   # ABM_GETTASKBARPOS
+                                                  ctypes.byref(abd))
+        if r and abd.rc.bottom > abd.rc.top:
+            return int(abd.rc.bottom - abd.rc.top)
+        # fallback: rect de la ventana de la taskbar
+        u = ctypes.windll.user32
+        h = u.FindWindowW("Shell_TrayWnd", None)
+        if h:
+            rc = wintypes.RECT()
+            if u.GetWindowRect(h, ctypes.byref(rc)) and rc.bottom > rc.top:
+                return int(rc.bottom - rc.top)
+    except Exception:
+        pass
+    return 0
+
+
+def _tam_notch():
+    """(ancho, alto) LÓGICOS de la ventana del notch: el alto se
+    proporciona al de la barra de tareas (dock) y ambos escalan con el
+    notch_s guardado en el tema."""
+    s = 1.0
+    try:
+        s = float((_AJ.get("tema") or {}).get("notch_s", 1) or 1)
+        s = max(0.3, min(2.2, s))
+    except Exception:
+        pass
+    alto = NOTCH_BASE_ALTO
+    dock = _alto_dock()
+    if dock:
+        try:
+            esc = ctypes.windll.user32.GetDpiForSystem() / 96.0
+        except Exception:
+            esc = 1.0
+        if esc <= 0:
+            esc = 1.0
+        alto = max(26, min(72, round(dock / esc)))   # dock en lógicos
+    return max(60, round(NOTCH_BASE_ANCHO * s)), max(24, round(alto * s))
+
+CHATS_PATH = Path.home() / "nexus_chats.json"   # sesiones de chat (persistente)
+CHAT_PATH = Path.home() / "nexus_chat.json"     # legado: chat plano (se migra)
+SESIONES = {}            # id -> {"id","titulo","creado","mensajes":[{quien,texto}]}
+SESION_ACTUAL = [""]     # id de la sesión activa
+_chat_timer = None
+
+
+def _nuevo_id_chat():
+    return time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(4).hex()
+
+
+def _sesion_vacia(sid):
+    return {"id": sid, "titulo": "Nuevo chat", "creado": time.time(),
+            "mensajes": []}
+
+
+def _chats_cargar():
+    """Carga las sesiones de chat de disco. Si no hay ninguna, migra el
+    chat viejo plano (nexus_chat.json) a una sesión con el primer mensaje
+    del usuario como título. Siempre queda al menos una sesión activa."""
+    try:
+        datos = json.loads(CHATS_PATH.read_text(encoding="utf-8"))
+        if isinstance(datos, dict) and isinstance(datos.get("sesiones"), list):
+            for s in datos["sesiones"]:
+                if isinstance(s, dict) and s.get("id"):
+                    SESIONES[str(s["id"])] = {
+                        "id": str(s["id"]),
+                        "titulo": str(s.get("titulo") or "Nuevo chat")[:60],
+                        "creado": float(s.get("creado") or time.time()),
+                        "mensajes": [m for m in (s.get("mensajes") or [])
+                                     if isinstance(m, dict)][-200:],
+                    }
+            if str(datos.get("actual") or "") in SESIONES:
+                SESION_ACTUAL[0] = str(datos["actual"])
+    except Exception:
+        pass
+    if not SESIONES:
+        viejos = []
+        try:
+            viejos = json.loads(CHAT_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            viejos = []
+        if isinstance(viejos, list) and viejos:
+            sid = _nuevo_id_chat()
+            titulo = next((str(m.get("texto", ""))[:48] for m in viejos
+                           if isinstance(m, dict) and m.get("quien") == "tu"
+                           and m.get("texto")), "Conversación anterior")
+            SESIONES[sid] = {"id": sid, "titulo": titulo,
+                             "creado": time.time(),
+                             "mensajes": [m for m in viejos
+                                          if isinstance(m, dict)][-200:]}
+            SESION_ACTUAL[0] = sid
+    if not SESIONES:
+        sid = _nuevo_id_chat()
+        SESIONES[sid] = _sesion_vacia(sid)
+        SESION_ACTUAL[0] = sid
+    if SESION_ACTUAL[0] not in SESIONES:
+        SESION_ACTUAL[0] = next(iter(SESIONES))
+
+
+def _sesion():
+    """La sesión activa (siempre existe al menos una)."""
+    s = SESIONES.get(SESION_ACTUAL[0])
+    if s is None:
+        s = next(iter(SESIONES.values()))
+        SESION_ACTUAL[0] = s["id"]
+    return s
+
+
+def _chat_agregar(quien, texto):
+    """Añade un mensaje a la sesión activa y guarda (con debounce).
+    El título automático sale del primer mensaje del usuario."""
+    s = _sesion()
+    s["mensajes"].append({"quien": str(quien), "texto": str(texto or "")})
+    del s["mensajes"][:-200]
+    if (str(quien) == "tu" and s["titulo"] in ("", "Nuevo chat")
+            and str(texto or "").strip()):
+        s["titulo"] = str(texto).strip()[:48]
+    _chats_guardar()
+
+
+def _chats_guardar():
+    global _chat_timer
+    if _chat_timer is not None:
+        return
+    _chat_timer = threading.Timer(1.0, _chats_guardar_ahora)
+    _chat_timer.daemon = True
+    _chat_timer.start()
+
+
+def _chats_guardar_ahora():
+    global _chat_timer
+    _chat_timer = None
+    try:
+        CHATS_PATH.write_text(json.dumps(
+            {"actual": SESION_ACTUAL[0],
+             "sesiones": list(SESIONES.values())}, ensure_ascii=False),
+            encoding="utf-8")
+    except Exception:
+        pass
 _ventana = None                 # la ventana del notch
 _ventana_panel = None           # la ventana del panel (oculta/mostrar)
 _panel_on = {"valor": False}    # ¿el panel se ve?
@@ -48,6 +208,10 @@ _AJUSTES_PATH = Path.home() / "nexus_ajustes.json"
 import version                  # APP_VERSION: la versión del .exe
 _UPDATE = {"hay": False, "actual": version.APP_VERSION}   # último chequeo
 _NOVEDADES = None               # cola del pipeline (para avisar updates)
+_HITBOX = [0, 0, 0, 0]          # rect FÍSICO de la pastilla visible (x,y,w,h)
+_ESTILO_BASE = None             # estilo del HWND del notch sin WS_EX_TRANSPARENT
+_MUS = {"sonando": False, "titulo": "", "artista": "", "album": "",
+        "estado": "stopped", "pos": 0, "dur": 0, "portada": "", "app": ""}
 
 
 def _ruta_base():
@@ -213,8 +377,7 @@ def _patch_chat():
     original = panel.chat
 
     def chat(quien, texto):
-        CHAT.append({"quien": quien, "texto": str(texto or "")})
-        del CHAT[:-200]
+        _chat_agregar(quien, texto)
         try:
             original(quien, texto)
         except Exception:
@@ -461,7 +624,7 @@ class Api:
         return {"tareas": {"pendientes": datos.get("pendientes", []),
                            "hechas": hechas},
                 "habitos": habitos,
-                "chat": CHAT}
+                "chat": _sesion()["mensajes"]}
 
     # ── tareas ─────────────────────────────────────────────────────
     def anadir_tarea(self, texto):
@@ -672,6 +835,196 @@ class Api:
         datos["pos"] = _AJ["pos"]
         _escribir_ajustes(datos)
         _reposicionar()
+        return "ok"
+
+    # ── música (SMTC: Dopamine, Spotify, Chrome…) ──────────────────
+    # con CACHÉ en hilo aparte: las llamadas WinRT tardan y no queremos
+    # congelar el hilo de pywebview (la UI se quedaba tiesatica)
+    def music_info(self):
+        return dict(_MUS)
+
+    def log_js(self, msg):
+        """errores de la página van al log para depurar desde fuera"""
+        try:
+            import tempfile, os
+            with open(os.path.join(tempfile.gettempdir(), "nexus_js.log"),
+                      "a", encoding="utf-8", errors="replace") as f:
+                f.write(str(msg)[:500] + "\n")
+        except Exception:
+            pass
+        return "ok"
+
+    def music_control(self, accion):
+        try:
+            import tools
+            return tools.music_control(accion)
+        except Exception as exc:
+            return f"error: {exc}"
+
+    # ── herramientas nuevas expuestas al panel web ─────────────────
+    def _tool(self, nombre, args=None):
+        try:
+            import tools
+            return tools.execute(nombre, args or {})
+        except Exception as exc:
+            return f"error: {type(exc).__name__}: {exc}"
+
+    def notas(self, accion, texto="", q=""):
+        if accion == "listar":
+            return self._tool("list_notes")
+        if accion == "buscar":
+            return self._tool("search_notes", {"q": q})
+        if accion == "anadir":
+            return self._tool("add_note", {"texto": texto})
+        return "error: accion desconocida"
+
+    def rutinas(self, accion, nombre="", pasos=None, dry=False):
+        if accion == "listar":
+            return self._tool("list_routines")
+        if accion == "fabrica":
+            import tools
+            return sorted(tools._RUTINAS_FABRICA.keys())
+        if accion == "guardar":
+            texto = "\n".join(pasos) if isinstance(pasos, list) else str(pasos or "")
+            return self._tool("guardar_rutina", {"nombre": nombre, "texto": texto})
+        if accion == "borrar":
+            return self._tool("borrar_rutina", {"nombre": nombre})
+        if accion == "probar":
+            return self._tool("run_routine", {"nombre": nombre, "dry": True})
+        if accion == "ejecutar":
+            return self._tool("run_routine", {"nombre": nombre, "dry": False})
+        return "error: accion desconocida"
+
+    def ventanas(self, accion="listar", titulo=""):
+        if accion == "listar":
+            return self._tool("list_windows")
+        if accion == "enfocar":
+            return self._tool("focus_window", {"titulo": titulo})
+        if accion == "minimizar_todo":
+            return self._tool("minimize_all")
+        return "error: accion desconocida"
+
+    def portapapeles(self, accion="historial", texto=""):
+        if accion == "historial":
+            return self._tool("clipboard_history")
+        if accion == "leer":
+            return self._tool("get_clipboard")
+        if accion == "poner":
+            return self._tool("set_clipboard", {"texto": texto})
+        return "error: accion desconocida"
+
+    def estadisticas(self, accion="ver", clave=""):
+        if accion == "ver":
+            return self._tool("get_stats")
+        return self._tool("record_stat", {"evento": clave or "click"})
+
+    def modo_foco(self, on=True):
+        return self._tool("modo_foco", {"on": bool(on)})
+
+    def clima(self):
+        return self._tool("weather_data")
+
+    def inicio(self):
+        """Tarjeta de Inicio: clima + stats + briefing del día en un
+        solo objeto (todo cacheado/lento fuera del hilo de la UI)."""
+        import json as _json
+        clima = {}
+        try:
+            clima = _json.loads(self._tool("weather_data") or "{}")
+            if not isinstance(clima, dict):
+                clima = {}
+        except Exception:
+            clima = {}
+        stats = {}
+        try:
+            stats = _json.loads(self._tool("get_stats") or "{}")
+            if not isinstance(stats, dict):
+                stats = {}
+        except Exception:
+            stats = {}
+        briefing = ""
+        try:
+            import tools
+            partes = [tools.get_date(), tools.get_time(),
+                      tools.resumen_dia()]
+            clima_txt = self._tool("get_weather")
+            if clima_txt and not clima_txt.startswith("No pude"):
+                partes.append(clima_txt)
+            briefing = " · ".join(p for p in partes if p)
+        except Exception:
+            briefing = ""
+        return {"clima": clima, "stats": stats, "briefing": briefing,
+                "chat": _sesion()["mensajes"][-30:]}
+
+    def chats(self, accion="listar", id="", titulo=""):
+        """Sesiones de chat persistentes: listar / actual / nueva / abrir /
+        borrar / renombrar / historial. Cada sesión guarda sus mensajes
+        aparte y se puede borrar completa desde la UI."""
+        if accion == "listar":
+            return [{"id": s["id"], "titulo": s["titulo"],
+                     "creado": s["creado"], "n": len(s["mensajes"])}
+                    for s in sorted(SESIONES.values(),
+                                    key=lambda s: s["creado"], reverse=True)]
+        if accion == "actual":
+            return SESION_ACTUAL[0]
+        if accion == "nueva":
+            sid = _nuevo_id_chat()
+            SESIONES[sid] = _sesion_vacia(sid)
+            SESION_ACTUAL[0] = sid
+            _chats_guardar()
+            return sid
+        if accion == "abrir":
+            if id in SESIONES:
+                SESION_ACTUAL[0] = id
+                _chats_guardar()
+                return "ok"
+            return "error: no existe la sesión"
+        if accion == "borrar":
+            SESIONES.pop(id, None)
+            if not SESIONES or SESION_ACTUAL[0] not in SESIONES:
+                sid = _nuevo_id_chat()
+                SESIONES[sid] = _sesion_vacia(sid)
+                SESION_ACTUAL[0] = sid
+            _chats_guardar()
+            return "ok"
+        if accion == "renombrar":
+            s = SESIONES.get(id)
+            if s is not None:
+                s["titulo"] = (str(titulo or "").strip()[:60] or "Nuevo chat")
+                _chats_guardar()
+                return "ok"
+            return "error: no existe la sesión"
+        if accion == "historial":
+            s = SESIONES.get(id) or _sesion()
+            return list(s["mensajes"][-200:])
+        return "error: accion desconocida"
+
+    def chat_historial(self):
+        return list(_sesion()["mensajes"][-200:])
+
+    def chat_borrar(self):
+        """Vacía los mensajes de la sesión de chat ACTUAL (las demás
+        sesiones se conservan intactas)."""
+        s = _sesion()
+        s["mensajes"].clear()
+        _chats_guardar()
+        return "ok"
+
+    # ── hitbox adaptativa del notch ─────────────────────────────────
+    def fijar_hitbox(self, x, y, w, h):
+        """El JS de la ventana del notch manda el rect de la pastilla
+        visible (getBoundingClientRect, en DIPs e incluyendo el scale de
+        notch_s): fuera de ahí la ventana se vuelve click-through y no
+        estorba (p. ej. a las pestañas de Chrome)."""
+        try:
+            esc = _escala()
+            _HITBOX[0] = int(round(float(x) * esc))
+            _HITBOX[1] = int(round(float(y) * esc))
+            _HITBOX[2] = int(round(float(w) * esc))
+            _HITBOX[3] = int(round(float(h) * esc))
+        except Exception:
+            pass
+        _aplicar_rgn_notch()      # la región de ventana = la pastilla
         return "ok"
 
     # ── actualizaciones (solo con sentido corriendo como .exe) ─────
@@ -894,6 +1247,7 @@ def _mostrar_panel():
             _ventana_panel.show()
         except Exception:
             pass
+    _sin_taskbar()   # ShowWindow puede reponer APPWINDOW: fuera de la taskbar
     # la página del panel quita el freno de sondeo/animaciones
     try:
         _ventana_panel.evaluate_js(
@@ -933,7 +1287,11 @@ _ANCHO_BARRA = {"arrancando": 214, "esperando": 198, "escuchando": 268,
 
 def _sobre_notch(x, y):
     """¿El cursor está sobre la BARRA VISIBLE del notch?
-    (la ventana es más ancha, pero el resto es transparente)"""
+    (la ventana es más grande, pero el resto es transparente y
+    click-through: fuera de la pastilla no bloquea nada)"""
+    if _HITBOX[2] > 0 and _HITBOX[3] > 0:
+        return (_HITBOX[0] <= x < _HITBOX[0] + _HITBOX[2] and
+                _HITBOX[1] <= y < _HITBOX[1] + _HITBOX[3])
     rn = _rect("NEXUS")
     if not rn:
         return False
@@ -960,17 +1318,148 @@ def _sobre_panel(x, y):
     return l <= x <= r and t <= y <= b
 
 
+WS_EX_TRANSPARENT = 0x20        # la ventana deja pasar los clics
+WS_EX_TOOLWINDOW = 0x80         # no aparece en la barra de tareas ni Alt+Tab
+WS_EX_APPWINDOW = 0x40000       # (sí aparece en la barra de tareas)
+GWL_EXSTYLE = -20
+
+
+def _estilo_seguro(e):
+    """Estilo base de nuestras ventanas: SIEMPRE toolwindow (fuera de la
+    taskbar y de Alt+Tab), nunca appwindow."""
+    return (e | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+
+
+def _aplicar_rgn_notch():
+    """LA HITBOX ES UNA REGIÓN DE VENTANA: la región del notch es un
+    RECTÁNGULO REDONDEADO igual a la pastilla visible (+ margen de
+    sombra). Fuera de la región la ventana NO EXISTE para Windows: los
+    clics pasan a la app de abajo (p. ej. pestañas de Chrome), no se
+    puede arrastrar desde el área transparente y las esquinas recortadas
+    por el border-radius no pintan blanco. Si la ventana está pegada al
+    borde superior de la pantalla, la región se extiende hacia arriba
+    fuera de pantalla: así sólo se redondean las esquinas inferiores
+    (la pastilla cuelga del borde, como el notch de macOS). La región es
+    local a la ventana; se re-aplica cuando el JS reporta otro tamaño de
+    pastilla (fijar_hitbox)."""
+    hwnd = _hwnd("NEXUS")
+    if not hwnd or _HITBOX[2] <= 0 or _HITBOX[3] <= 0:
+        return
+    try:
+        u = ctypes.windll.user32
+        wr = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(wr))
+        m = int(16 * _escala())            # margen para la sombra
+        x = _HITBOX[0] - wr.left
+        y = _HITBOX[1] - wr.top
+        w = _HITBOX[2]
+        h = _HITBOX[3]
+        top = y - m
+        if wr.top <= 4:                    # pegado arriba: redondear sólo abajo
+            top = -wr.top - 400            # (el redondeo superior queda fuera de pantalla)
+        # radios al estilo del CSS: 9.6% horizontal y 53% vertical por esquina
+        ell_w = max(2, int(round(w * 0.192)))
+        ell_h = max(2, int(round(h * 1.06)))
+        rgn = u.CreateRoundRectRgn(x - m, top, x + w + m, y + h + m, ell_w, ell_h)
+        if not rgn:
+            rgn = u.CreateRectRgn(x - m, y - m, x + w + m, y + h + m)
+        if rgn:
+            u.SetWindowRgn(hwnd, rgn, True)   # el SO toma ownership del HRGN
+    except Exception:
+        pass
+
+
+def _aplicar_rgn_panel():
+    """El panel también recorta sus esquinas (border-radius del .losa):
+    sin región redondeada, WebView2 pinta BLANCO en las 4 esquinas
+    transparentes de la página. Región = rectángulo redondeado de toda
+    la ventana con el mismo radio."""
+    hwnd = _hwnd("NEXUS panel")
+    if not hwnd:
+        return
+    try:
+        u = ctypes.windll.user32
+        wr = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(wr))
+        w = wr.right - wr.left
+        h = wr.bottom - wr.top
+        if w <= 0 or h <= 0:
+            return
+        r = max(4, int(round(26 * _escala())))
+        rgn = u.CreateRoundRectRgn(0, 0, w, h, r * 2, r * 2)
+        if rgn:
+            u.SetWindowRgn(hwnd, rgn, True)
+    except Exception:
+        pass
+
+
+def _cerrar_otras_instancias():
+    """Single-instance: si ya corre otra copia de NEXUS (otro PID con
+    ventanas nuestras), la cerramos con WM_CLOSE. Así no quedan notch y
+    paneles duplicados (los viejos salían en la taskbar y con la hitbox
+    fantasma vieja)."""
+    pid = os.getpid()
+    u = ctypes.windll.user32
+    titulos = ("NEXUS", "NEXUS panel")
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, l):
+        buf = ctypes.create_unicode_buffer(128)
+        if u.GetWindowTextW(h, buf, 128) and buf.value in titulos:
+            p = wintypes.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(p))
+            if p.value != pid:
+                u.PostMessageW(h, 0x0010, 0, 0)   # WM_CLOSE
+        return True
+
+    try:
+        u.EnumWindows(cb, 0)
+        time.sleep(0.8)
+    except Exception:
+        pass
+
+
+def _sin_taskbar():
+    """NEXUS vive en segundo plano: saca sus ventanas de la barra de
+    tareas y de Alt+Tab (WS_EX_TOOLWINDOW en vez de WS_EX_APPWINDOW)."""
+    u = ctypes.windll.user32
+    for titulo in ("NEXUS", "NEXUS panel"):
+        hwnd = _hwnd(titulo)
+        if not hwnd:
+            continue
+        try:
+            cur = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            nuevo = _estilo_seguro(cur)
+            if nuevo != cur:
+                u.SetWindowLongW(hwnd, GWL_EXSTYLE, nuevo)
+                u.SetWindowPos(hwnd, None, 0, 0, 0, 0,
+                               0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+        except Exception:
+            pass
+    # OJO: al panel NO le ponemos región (SetWindowRgn rompe el blending
+    # alfa de WebView2 y la losa quedaba semitransparente). Su ventana ya
+    # es del tamaño real del menú; las esquinas redondeadas son chicas.
+
+
 def _vigia():
     """Hover y autocierre del panel, TODO nativo (GetCursorPos):
     los eventos mouseenter/mouseleave de WebView2 a veces disparan
     un «mouseleave fantasma» con el cursor quieto y mataban el panel.
-    - cursor sobre la barra del notch ≥0.25 s → abre el panel
+    - cursor sobre la pastilla del notch ≥0.25 s → abre el panel
     - cursor sobre el notch o el panel → latido (se mantiene abierto)
     - 0.9 s sin cursor encima ni actividad (teclado) → se cierra
+    - fuera de la pastilla: la ventana se vuelve click-through
     """
     dentro_desde = None
+    ciclos = 0
     while True:
         time.sleep(0.12)
+        ciclos += 1
+        if ciclos % 16 == 0:          # cada ~2 s: reaplicar toolwindow
+            try:
+                _sin_taskbar()        # (el panel al mostrarse puede
+            except Exception:         #  reponer APPWINDOW en la taskbar)
+                pass
         try:
             pt = wintypes.POINT()
             ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
@@ -979,6 +1468,7 @@ def _vigia():
             continue
         ahora = time.monotonic()
         en_notch = _sobre_notch(x, y)
+        _aplicar_rgn_notch()   # región = pastilla visible (hitbox real)
         en_panel = _panel_on["valor"] and _sobre_panel(x, y)
         if en_notch or en_panel:
             _latido[0] = ahora
@@ -1037,13 +1527,16 @@ def _reposicionar():
     esc = _escala()
     m = _monitor_elegido()
     scr, wrk = m["pantalla"], m["trabajo"]
-    alto_n = int(ALTO_NOTCH * esc)
+    ancho_n, alto_n = _tam_notch()
+    alto_n_f = int(alto_n * esc)
+    ancho_p_f = int(_tam_panel()[0] * esc)
+    alto_p_f = int(_tam_panel()[1] * esc)
     if _AJ["pos"] == "barra":
-        y_notch = scr[3] - alto_n                    # franja de la barra
-        y_panel = wrk[3] - int(_tam_panel()[1] * esc)   # menú hacia arriba
+        y_notch = scr[3] - alto_n_f                    # widget SOBRE la taskbar
+        y_panel = max(scr[1], y_notch - alto_p_f)      # menú hacia arriba, sobre el notch
     else:
-        y_notch = scr[1]                             # borde superior
-        y_panel = scr[1] + alto_n                    # menú hacia abajo
+        y_notch = scr[1]                               # borde superior
+        y_panel = scr[1] + alto_n_f                    # menú hacia abajo
     _mover("NEXUS", y_notch, scr, _AJ.get("hpos", "centro"))
     _mover("NEXUS panel", y_panel, scr, _AJ.get("hpos", "centro"))
 
@@ -1095,10 +1588,42 @@ def _ajustes():
             pass
         time.sleep(0.15)
     _reposicionar()
+    _sin_taskbar()          # fuera de la barra de tareas (2º plano)
+    _aplicar_rgn_panel()    # esquinas redondeadas sin blanco
     try:
         _ventana_panel.hide()
     except Exception:
         pass
+
+
+def _hilo_musica():
+    """Refresca la caché de música (SMTC) cada 2 s en segundo plano."""
+    while True:
+        try:
+            import tools
+            _MUS.update(tools.music_info())
+        except Exception:
+            pass
+        time.sleep(2)
+
+
+_ULTIMO_CLIP = [""]
+
+
+def _hilo_portapapeles():
+    """Vigía del portapapeles: cada 1 s lee el clipboard y, si cambió,
+    lo guarda en el historial (para la pestaña Portapapeles)."""
+    while True:
+        try:
+            import tools
+            t = tools.get_clipboard()
+            t = (t or "").strip()
+            if t and t != _ULTIMO_CLIP[0]:
+                _ULTIMO_CLIP[0] = t
+                tools.clip_save(t)
+        except Exception:
+            pass
+        time.sleep(1)
 
 
 def _chequeo_update():
@@ -1124,7 +1649,9 @@ def arrancar(novedades):
     """Dos ventanas: el notch (siempre visible) y el panel (oculto
     hasta que se pide). Sin resizes: la transparencia no se rompe."""
     global _ventana, _ventana_panel, _NOVEDADES
+    _chats_cargar()
     _patch_chat()
+    _cerrar_otras_instancias()   # single-instance: fuera copias viejas
     import webview
 
     class _Api(Api):
@@ -1140,26 +1667,27 @@ def arrancar(novedades):
     # las coordenadas físicas exactas
     _AJ.update(_leer_ajustes())
     ancho_p, alto_p = _tam_panel()          # tamaño pedido en Ajustes
+    ancho_n, alto_n = _tam_notch()          # ventana = tamaño REAL del notch
     m = _monitor_elegido()
     scr, wrk = m["pantalla"], m["trabajo"]
     esc = _escala()
     hpos = _AJ.get("hpos", "centro")
     # create_window recibe píxeles LÓGICOS: _x_window da físicos → ÷ esc
-    x_notch = int(round(_x_window(int(ANCHO_NOTCH * esc), scr, hpos) / esc))
+    x_notch = int(round(_x_window(int(ancho_n * esc), scr, hpos) / esc))
     x_panel = int(round(_x_window(int(ancho_p * esc), scr, hpos) / esc))
     if _AJ["pos"] == "barra":
-        y_notch = max(0, int(round(scr[3] / esc)) - ALTO_NOTCH)
+        y_notch = max(0, int(round(scr[3] / esc)) - alto_n)
         y_panel = max(0, int(round(wrk[3] / esc)) - alto_p)
     else:
         y_notch = int(round(scr[1] / esc))
-        y_panel = y_notch + ALTO_NOTCH
+        y_panel = y_notch + alto_n
 
-    # el notch: chiquito, centrado, SIEMPRE encima
+    # el notch: ventana = tamaño real de la pastilla, SIEMPRE encima
     _ventana = webview.create_window(
         "NEXUS", url=uri + "#notch", js_api=api,
-        width=ANCHO_NOTCH, height=ALTO_NOTCH,
+        width=ancho_n, height=alto_n,
         x=x_notch, y=y_notch,
-        min_size=(ANCHO_NOTCH, ALTO_NOTCH),
+        min_size=(ancho_n, alto_n),
         frameless=True, transparent=True, resizable=False,
         on_top=True, background_color="#000000")
 
@@ -1173,5 +1701,7 @@ def arrancar(novedades):
         on_top=True, hidden=True, background_color="#000000")
 
     threading.Thread(target=_vigia, daemon=True).start()
+    threading.Thread(target=_hilo_musica, daemon=True).start()
+    threading.Thread(target=_hilo_portapapeles, daemon=True).start()
     _chequeo_update()
     webview.start(gui="edgechromium", func=_ajustes, debug=False)

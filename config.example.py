@@ -97,6 +97,8 @@ HOTKEY = "ctrl+alt+space"   # despierta a NEXUS desde CUALQUIER app (requiere: p
 # Auto-update del .exe: URL de un manifiesto JSON {"version": "1.0.1", "url": "https://…/nexus.exe"}.
 # Vacío = solo vigila la carpeta del .exe y Descargas buscando un nexus*.exe más nuevo.
 UPDATE_MANIFEST_URL = ""
+
+CITY = ""   # tu ciudad para el clima (ej: "Bogota, Colombia"); vacío = detecta por IP
 SHOW_TRANSCRIPT = False     # True = mostrar en pantalla lo que dices | False = solo la consola
 
 # ══ Parte del mañana (briefing) ═══════════════════════════════════

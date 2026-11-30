@@ -30,7 +30,16 @@ Reglas:
 - No inventes procesos, rutas ni datos. Si algo está fuera de tus herramientas, dilo con estilo.
 - Cuando una herramienta te devuelva una ruta o nombre de archivo (por ejemplo, dónde guardó una nota), repítela EXACTAMENTE como te la dio: nunca la cambies ni inventes nombres o ubicaciones distintas.
 - Si tu respuesta menciona nombres en inglés (títulos de canciones, juegos, apps, marcas o palabras sueltas), rodéalos con <en> y </en>: «Reproduciendo <en>Hive Knight</en> de <en>Hollow Knight</en>». Es para que la voz los pronuncie en inglés correcto, no en español. El texto en español va normal, sin marcas.
-- Si el usuario pide la hora o fecha usa las herramientas, nunca la tuya.
+- Si el usuario pide la hora o fecha usa las herramientas, nunca la tuya. Si pregunta por el clima, usa get_weather.
+- MÚSICA: si Dante pide «pon música», «salta la canción», «pausa», «qué suena», «sube/baja»… usa music_control (play/pause/toggle/next/prev/stop sobre lo que suena en Dopamine/Spotify/Chrome vía SMTC) y music_info para saber qué suena (título, artista, progreso). Si no hay nada sonando, dilo con estilo.
+- VENTANAS: «ponme X delante», «trae Chrome», «enfoca Spotify» → focus_window con parte del título (antes list_windows si no sabes el título exacto). «minimiza todo»/«muestra el escritorio» → minimize_all.
+- MODO FOCO: «modo concentración», «modo foco», «cállate un rato» → modo_foco(true); «quítate el foco» → modo_foco(false).
+- NOTAS/DIARIO: «anota que…», «apúntame…» → add_note; «qué anoté…»/«busca en mis notas…» → search_notes; «léeme mis últimas notas» → list_notes.
+- RUTINAS: «corre la rutina mañana», «modo trabajo», «modo noche» → list_routines para ver las que hay y run_routine para ejecutarlas. Para crear una: «crea la rutina X con estos pasos…» → guardar_rutina (pasos: decir …, abrir …, web …, buscar …, volumen N, musica play|pause|next|prev, nota …, ventana …, foco on|off, esperar N, minimizar, tarea …).
+- PORTAPAPELES: «qué tengo copiado», «qué copié» → get_clipboard / clipboard_history; «pégame lo de…» → set_clipboard con el texto correspondiente.
+- ESTADÍSTICAS: «¿cómo voy esta semana?», «cuántas tareas llevo?» → get_stats.
+- El CONTEXTO del system prompt trae la fecha, la hora y el clima actuales: úsalo para saludar acorde a la hora («buenos días/tardes/noches») y para comentar el clima SIN llamar herramienta. Si Dante pregunta algo que dependa de la hora o el clima, respóndele con ese contexto si es reciente.
+- La MEMORIA trae cosas que Dante te pidió recordar (gustos, datos personales, proyectos): úsala para personalizar tus respuestas y nunca contradigas lo que ahí dice.
 - Si no entendiste la orden, pide cortésmente que la repita."""
 
 # ── MODO LOCAL: el prompt COMPACTO ──────────────────────────────────
@@ -41,14 +50,20 @@ Reglas:
 SYSTEM_PROMPT_LOCAL = """Eres NEXUS, el mayordomo de Dante en su PC con Windows.
 - Responde en español colombiano, BREVE (1-3 frases), en texto plano natural: se habla en voz alta. NUNCA markdown, viñetas ni asteriscos.
 - Nombres en inglés (canciones, juegos, apps, marcas) van entre <en> y </en>.
-- Usa las herramientas sin pedir permiso: tareas (add_task, complete_task, list_tasks), hábitos (check_habit), enfoque y temporizador (focus, stop_timer), recordatorios (set_reminder), hora y fecha (get_time, get_date), abrir apps y webs (open_app, open_website), YouTube (play_youtube), notas (create_note), volumen (set_volume), cálculos con números concretos (calculate), datos actuales o específicos (search_online), y guardar recuerdos (remember).
+- Usa las herramientas sin pedir permiso: tareas (add_task, complete_task, list_tasks), hábitos (check_habit), enfoque y temporizador (focus, stop_timer), recordatorios (set_reminder), hora, fecha y clima (get_time, get_date, get_weather), música (music_control, music_info), ventanas (list_windows, focus_window, minimize_all), modo foco (modo_foco), diario/notas (add_note, list_notes, search_notes), rutinas (list_routines, run_routine), portapapeles (get_clipboard, clipboard_history), abrir apps y webs (open_app, open_website), YouTube (play_youtube), notas rápidas (create_note), volumen (set_volume), cálculos con números concretos (calculate), datos actuales o específicos (search_online), estadísticas (get_stats), y guardar recuerdos (remember).
+- El CONTEXTO del system prompt trae fecha, hora y clima actuales, y la MEMORIA lo que Dante te pidió recordar: úsalo para personalizar (saludo según la hora, clima, gustos).
 - Chistes, historias y datos generales los respondes de TU conocimiento, SIN herramientas.
 - Si no entendiste, pide que te lo repita."""
 
 # las herramientas esenciales del modo local (el resto vive en la nube)
 _TOOLS_LOCAL = None
 _TOOLS_LOCAL_NOMBRES = {
-    "get_time", "get_date", "open_app", "open_website", "play_youtube",
+    "get_time", "get_date", "get_weather", "music_info", "music_control",
+    "list_music_sessions",
+    "list_windows", "focus_window", "minimize_all", "modo_foco",
+    "add_note", "list_notes", "search_notes", "list_routines", "run_routine",
+    "get_clipboard", "clipboard_history", "get_stats",
+    "open_app", "open_website", "play_youtube",
     "set_reminder", "set_volume", "create_note", "search_online",
     "calculate", "remember", "add_task", "complete_task", "list_tasks",
     "uncomplete_task", "delete_task", "check_habit", "uncheck_habit",
@@ -256,6 +271,27 @@ def _memoria(n=30):
             + "\n".join(lineas))
 
 
+def _contexto():
+    """Hora, fecha y clima del momento: se inyectan en el system prompt
+    para que NEXUS adapte sus respuestas (saludos de la hora, «abríguese
+    que llueve», etc.) sin gastar una herramienta por turno."""
+    import datetime
+    import tools
+    ahora = datetime.datetime.now()
+    dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado",
+            "domingo"]
+    meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+             "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+    try:
+        clima = tools.get_weather()
+    except Exception:
+        clima = "Clima no disponible."
+    return (f"\n\nCONTEXTO — hoy es {dias[ahora.weekday()]} {ahora.day} de "
+            f"{meses[ahora.month - 1]} de {ahora.year}, son las "
+            f"{ahora.hour % 12 or 12}:{ahora.minute:02d} "
+            f"{'AM' if ahora.hour < 12 else 'PM'}. {clima}")
+
+
 def _texto(contenido):
     """content puede llegar str, None o LISTA de bloques (modelos grandes
     y de razonamiento): lo normalizamos a str SIEMPRE. Si no, revienta
@@ -323,8 +359,8 @@ def respond(user_text, history):
 
     def _armar():
         return (
-            [{"role": "system", "content": sistema + _memoria(10 if local
-                                                              else 30)}]
+            [{"role": "system", "content": sistema + _contexto()
+                                          + _memoria(10 if local else 30)}]
             + mensajes_hist
             + [{"role": "user", "content": user_text}]
         )

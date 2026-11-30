@@ -18,11 +18,40 @@ import time
 # Consola en cp1252 (terminal sin «chcp 65001», p. ej. Git Bash o VS Code)
 # rompía los print con emojis (UnicodeEncodeError) y mataba el hilo del
 # pipeline ANTES de que escuchara nada → «no me detecta la voz»:
+import builtins
+import os
+import tempfile
+
+if sys.stdout is None:   # exe --windowed: no hay consola → log a archivo
+    _log = open(os.path.join(tempfile.gettempdir(), "nexus_log.txt"),
+                "a", encoding="utf-8", errors="replace")
+    sys.stdout = _log
+    sys.stderr = _log
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
+
+# print a prueba de balas: si el stream queda en cp1252 (consola Windows)
+# o es None (exe windowed), un emoji (🛠) no debe matar el hilo — el
+# UnicodeEncodeError llegaba al chat como «Tuvo un problema: 'charmap'...»
+_print_real = builtins.print
+
+
+def _print_seguro(*args, **kwargs):
+    try:
+        _print_real(*args, **kwargs)
+    except Exception:
+        try:
+            texto = " ".join(str(a) for a in args)
+            _print_real(texto.encode("utf-8", "replace").decode("utf-8"),
+                        **kwargs)
+        except Exception:
+            pass
+
+
+builtins.print = _print_seguro
 
 
 def _pub(novedades, linea):
@@ -161,9 +190,92 @@ def main():
         import version
         print(f"{version.APP_NAME} v{version.APP_VERSION}")
         return
+    if "--test-music" in sys.argv:
+        import json
+        import tools
+        print(json.dumps(tools.music_info(), ensure_ascii=False))
+        print(tools.music_control("toggle"))
+        return
+    if "--test-smtc" in sys.argv:
+        import json
+        import time
+        import tools
+        t0 = time.time()
+        print("importando winsdk...", flush=True)
+        try:
+            mgr = tools._smtc_manager()
+            print(f"manager OK en {time.time()-t0:.1f}s", flush=True)
+            print("sesiones:", json.dumps(tools.list_music_sessions(),
+                                          ensure_ascii=False), flush=True)
+        except Exception as exc:
+            print(f"FALLO tras {time.time()-t0:.1f}s: {type(exc).__name__}: {exc}",
+                  flush=True)
+        print("info:", json.dumps(tools.music_info(), ensure_ascii=False),
+              flush=True)
+        return
+    if "--test-chats" in sys.argv:
+        # prueba de las sesiones de chat dentro del exe (paths a temp)
+        import json as _json
+        from pathlib import Path as _P
+        import tempfile as _tf
+        import webui
+        _tmp = _P(_tf.gettempdir()) / "nexus_chats_test.json"
+        _viejo = _P(_tf.gettempdir()) / "nexus_chat_test_legacy.json"
+        webui.CHATS_PATH = _tmp
+        webui.CHAT_PATH = _viejo
+        _viejo.write_text(_json.dumps([
+            {"quien": "tu", "texto": "hola nexus de antes"},
+            {"quien": "nexus", "texto": "hola, señor"}]), encoding="utf-8")
+        webui._chats_cargar()
+        api = webui.Api.__new__(webui.Api)
+        print("listar (migrado):",
+              _json.dumps(api.chats("listar"), ensure_ascii=False), flush=True)
+        sid = api.chats("nueva")
+        print("nueva:", sid, "actual:", api.chats("actual"), flush=True)
+        webui._chat_agregar("tu", "qué hora es")
+        webui._chat_agregar("nexus", "son las once")
+        print("historial nueva:",
+              _json.dumps(api.chats("historial", sid), ensure_ascii=False),
+              flush=True)
+        tit = [s["titulo"] for s in api.chats("listar") if s["id"] == sid]
+        print("titulo auto:", tit, flush=True)
+        print("renombrar:", api.chats("renombrar", sid, "hora de prueba"),
+              flush=True)
+        vieja = [s["id"] for s in api.chats("listar")
+                 if s["titulo"] == "hola nexus de antes"]
+        api.chats("abrir", vieja[0])
+        print("historial sesion migrada:",
+              _json.dumps(api.chats("historial"), ensure_ascii=False)[:100],
+              flush=True)
+        print("borrar nueva:", api.chats("borrar", sid), flush=True)
+        print("listar final:",
+              _json.dumps(api.chats("listar"), ensure_ascii=False), flush=True)
+        print("chat_borrar (sesion actual):", api.chat_borrar(), flush=True)
+        webui._chats_guardar_ahora()
+        print("persiste en disco:", _tmp.read_text(encoding="utf-8")[:140],
+              flush=True)
+        _tmp.unlink(missing_ok=True)
+        _viejo.unlink(missing_ok=True)
+        print("CHATS_TEST_OK", flush=True)
+        return
     if "--diagnostico" in sys.argv or "--test-mic" in sys.argv:
         import diagnostico
         diagnostico.main()  # prueba de micrófono: ¿me oyes?, ¿qué score logro?
+        return
+    if "--test-stt" in sys.argv:
+        # prueba del oído completa dentro del exe: graba 4 s y transcribe
+        import numpy as np
+        import sounddevice as sd
+        import config
+        import stt
+        print("Grabando 4 s... habla ahora")
+        a = sd.rec(int(config.SAMPLE_RATE * 4), samplerate=config.SAMPLE_RATE,
+                   channels=1, dtype="int16")
+        sd.wait()
+        rms = float(np.sqrt(np.mean(a.astype(np.float32) ** 2)))
+        print(f"RMS grabado: {rms:.0f}")
+        print("Transcribiendo con Whisper...")
+        print("STT:", stt.transcribe(a.reshape(-1)))
         return
     if "--voces" in sys.argv:
         import tts

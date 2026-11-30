@@ -12,3 +12,4 @@ comtypes>=1.4
 python-docx>=1.1
 keyboard>=0.13        # hotkey global Ctrl+Alt+Espacio para despertar a NEXUS
 Pillow>=10.0          # LOS OJOS: capturas de pantalla para que el cerebro vea
+winsdk>=1.0        # SMTC: controlar la música (Dopamine, Spotify, Chrome…)

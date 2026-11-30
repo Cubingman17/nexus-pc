@@ -32,8 +32,11 @@ def exe_actual():
 
 
 def _a_tupla(v):
-    nums = re.findall(r"\d+", str(v or ""))
-    return tuple(int(x) for x in nums[:4]) if nums else (0,)
+    """a tupla de 4: (1,0,0) == (1,0,0,0) — sin esto Python dice que
+    (1,0,0,0) > (1,0,0) y una versión IGUAL parecería más nueva."""
+    nums = re.findall(r"\d+", str(v or ""))[:4]
+    nums += ["0"] * (4 - len(nums))
+    return tuple(int(x) for x in nums)
 
 
 def version_propia():
