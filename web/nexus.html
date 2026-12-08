@@ -2908,8 +2908,11 @@ async function pintarMusica() {
   if (al) al.textContent = m.album || '';
   const img = document.getElementById('mus-portada');
   if (img && m.portada) {
-    const uri = 'file:///' + String(m.portada).replace(/\\/g, '/');
+    const uri = 'file:///' + encodeURI(String(m.portada).split('\\').join('/'));
     if (img.dataset.src !== uri) { img.src = uri; img.dataset.src = uri; }
+  } else if (img && img.dataset.src) {
+    img.removeAttribute('src');   // sin portada: vuelve el placeholder
+    img.dataset.src = '';
   }
   /* el estuche: el vinilo gira SOLO cuando suena; la portada cuando la hay */
   const est = document.getElementById('mus-estuche');
@@ -2953,7 +2956,7 @@ function musica(accion) {
   pywebview.api.music_control(accion).then(() => setTimeout(pintarMusica, 500));
 }
 if (MODO === 'panel') {
-  setInterval(pintarMusica, 2000);
+  setInterval(pintarMusica, 1000);
   document.getElementById('mus-prev').addEventListener('click', () => musica('prev'));
   document.getElementById('mus-next').addEventListener('click', () => musica('next'));
   document.getElementById('mus-play').addEventListener('click', () => musica('toggle'));

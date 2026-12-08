@@ -1856,14 +1856,20 @@ def _ajustes():
 
 
 def _hilo_musica():
-    """Refresca la caché de música (SMTC) cada 2 s en segundo plano."""
+    """Refresca la caché de música en segundo plano: cada 1 s si la
+    lectura fue rápida (Dopamine se lee por SQLite, así la barra y la
+    portada cambian casi al instante) o cada 2 s si tardó (SMTC WinRT)."""
+    espera = 2.0
     while True:
+        t0 = time.monotonic()
         try:
             import tools
             _MUS.update(tools.music_info())
         except Exception:
             pass
-        time.sleep(2)
+        tardo = time.monotonic() - t0
+        espera = 1.0 if tardo < 0.8 else 2.0
+        time.sleep(espera)
 
 
 _ULTIMO_CLIP = [""]

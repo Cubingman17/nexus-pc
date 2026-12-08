@@ -339,6 +339,14 @@ def music_info():
     título, artista, álbum, portada, estado y progreso. Para la UI y para
     que NEXUS hable de la música."""
     try:
+        # Dopamine no expone SMTC: si su medidor de audio dice que está
+        # SONANDO de verdad, es la fuente (rápida, por SQLite); así la
+        # pestaña no se queda pegada a otra sesión SMTC vieja
+        hwnd, tw = _dopamine_ventana()
+        if hwnd and " - " in (tw or ""):
+            pico = _dopamine_pico()
+            if pico is not None and pico > 0.005:
+                return _con_color(_info_dopamine())
         mgr = _smtc_manager()
         s = _sesion_actual(mgr)
         if s is None:
@@ -576,72 +584,109 @@ def _dopamine_pico():
         return None
 
 
-_DOP_PROG = {"pos": 0.0, "dur": 0.0, "t": 0.0, "playing": False}
+_DOP_PROG = {"clave": "", "pos": 0.0, "t": 0.0, "playing": False}
 
 
-def _dopamine_progreso(estado):
-    """Posición REAL de la canción en Dopamine: su SQLite guarda la cola
-    (QueuedTrack.ProgressSeconds) y cada Track su Duration (en ms).
-    Si está sonando, se suma el tiempo transcurrido desde la última
-    lectura para que la barra avance sola entre lecturas."""
-    import time as _t
-    ahora = _t.monotonic()
+def _dopamine_buscar_track(titulo_win):
+    """El Track de la SQLite de Dopamine que corresponde al título de su
+    ventana («Artista - Título»). Devuelve (path, título, artista, álbum,
+    dur_s) o None. La cola (QueuedTrack.IsPlaying/ProgressSeconds) NO
+    sirve: Dopamine solo la escribe al pausar o cambiar, así que puede
+    estar señalando una canción vieja."""
+    if not _DOPAMINE_DB.exists() or not titulo_win:
+        return None
+    partes = [p.strip() for p in titulo_win.split(" - ") if p.strip()]
+    pruebas = []                      # (WHERE, params), de más a menos precisa
+    if len(partes) >= 2:
+        primero = partes[0].lower()
+        resto = " - ".join(partes[1:]).lower()
+        pruebas += [
+            ("lower(t.TrackTitle) LIKE ? AND lower(t.Artists) LIKE ?",
+             (f"%{resto}%", f"%{primero}%")),
+            ("lower(t.Artists) LIKE ? AND lower(t.TrackTitle) LIKE ?",
+             (f"%{primero}%", f"%{resto}%")),
+            ("lower(t.TrackTitle) LIKE ?", (f"%{resto}%",)),
+            ("lower(t.Artists) LIKE ?", (f"%{primero}%",)),
+        ]
+    pruebas.append(("lower(t.TrackTitle) LIKE ? OR lower(t.Artists) LIKE ?",
+                    (f"%{titulo_win.lower()}%", f"%{titulo_win.lower()}%")))
     try:
         import sqlite3
         con = sqlite3.connect(f"file:{_DOPAMINE_DB}?mode=ro", uri=True,
                               timeout=2)
         try:
-            fila = con.execute(
-                "SELECT q.ProgressSeconds, t.Duration FROM QueuedTrack q "
-                "LEFT JOIN Track t ON t.Path = q.Path "
-                "WHERE q.IsPlaying = 1 ORDER BY q.OrderID DESC LIMIT 1"
-            ).fetchone()
-            if not fila:
+            for where, params in pruebas:
                 fila = con.execute(
-                    "SELECT q.ProgressSeconds, t.Duration FROM QueuedTrack q "
-                    "LEFT JOIN Track t ON t.Path = q.Path "
-                    "ORDER BY q.OrderID DESC LIMIT 1").fetchone()
+                    "SELECT t.Path, t.TrackTitle, t.Artists, t.AlbumTitle,"
+                    " t.Duration FROM Track t WHERE " + where + " LIMIT 1",
+                    params).fetchone()
+                if fila:
+                    # los artistas vienen como «;A;B;»: se limpian
+                    artista = (fila[2] or "").strip().strip(";").replace(";", ", ")
+                    return (fila[0] or "", fila[1] or "", artista,
+                            fila[3] or "", float(fila[4] or 0) / 1000.0)
         finally:
             con.close()
-        if fila:
-            db_pos = float(fila[0] or 0)
-            dur = float(fila[1] or 0) / 1000.0      # Duration viene en ms
-            p = _DOP_PROG
-            if estado == "playing" and p["playing"] and dur > 0:
-                pos = max(db_pos, p["pos"] + (ahora - p["t"]))
-            else:
-                pos = db_pos
-            p["pos"] = pos
-            p["dur"] = dur
-            p["t"] = ahora
-            p["playing"] = (estado == "playing")
     except Exception:
         pass
-    return _DOP_PROG["pos"], _DOP_PROG["dur"]
+    return None
+
+
+def _dopamine_ahora(titulo_win, estado):
+    """Lo que suena AHORA en Dopamine: (path, título, artista, álbum,
+    pos_s, dur_s). La fuente de verdad del «qué» es el título de la
+    ventana; la duración sale de la SQLite (Track.Duration). La posición
+    se EXTRAPOLA en vivo desde que vimos ese título por primera vez (en
+    0 al cambiar de canción) y se congela al pausar — la barra de
+    progreso queda clavada al tiempo real."""
+    import time as _t
+    ahora = _t.monotonic()
+    tr = _dopamine_buscar_track(titulo_win)
+    if tr:
+        path, titulo, artista, album, dur = tr
+    else:
+        # sin DB: el título de la ventana es «Artista - Título»
+        if " - " in titulo_win:
+            artista, titulo = titulo_win.split(" - ", 1)
+        else:
+            artista, titulo = "", titulo_win
+        path, album, dur = titulo_win, "", 0.0
+    p = _DOP_PROG
+    if path != p["clave"]:
+        p["clave"] = path          # cambió la canción: posición en 0
+        p["pos"] = 0.0
+        p["t"] = ahora
+    playing = (estado == "playing")
+    if playing and p["playing"]:
+        p["pos"] += ahora - p["t"]     # siguió sonando: avanzo el tiempo real
+    # si estaba pausada y reanuda, o está pausada, la posición se congela
+    p["t"] = ahora
+    p["playing"] = playing
+    pos = min(p["pos"], dur) if dur > 0 else p["pos"]
+    return path, titulo, artista, album, pos, dur
 
 
 def _info_dopamine():
     """music_info() para Dopamine (no tiene SMTC): el título de su
-    ventana trae «Artista - Canción», el medidor de audio dice si
-    suena, la SQLite da la posición/duración reales y la caché la
-    portada + su color dominante."""
-    hwnd, titulo = _dopamine_ventana()
-    if not hwnd or not titulo:
+    ventana («Artista - Título») dice QUÉ suena; la SQLite da duración,
+    álbum y portada (por Path, vía caché CoverArt); el medidor de audio
+    dice si suena; la posición se extrapola en vivo (ver
+    _dopamine_ahora) porque la cola de la DB está desactualizada."""
+    hwnd, titulo_win = _dopamine_ventana()
+    if not hwnd or not titulo_win or " - " not in titulo_win:
+        # sin ventana o sin «Artista - Título»: no hay nada sonando
         return {"sonando": False, "titulo": "", "artista": "", "album": "",
                 "estado": "stopped", "pos": 0, "dur": 0, "portada": "",
                 "color": "", "app": ""}
-    artista, cancion = titulo, titulo
-    if " - " in titulo:
-        artista, cancion = titulo.split(" - ", 1)
     pico = _dopamine_pico()
     if pico is None:
         estado = "playing"          # sin medidor: asumir sonando
     else:
         estado = "playing" if pico > 0.005 else "paused"
-    pos, dur = _dopamine_progreso(estado)
-    portada = _dopamine_portada(artista, cancion)
-    return {"sonando": estado == "playing", "titulo": cancion,
-            "artista": artista, "album": "", "estado": estado,
+    path, titulo, artista, album, pos, dur = _dopamine_ahora(titulo_win, estado)
+    portada = _dopamine_portada(path, artista, titulo)
+    return {"sonando": estado == "playing", "titulo": titulo,
+            "artista": artista, "album": album, "estado": estado,
             "pos": round(pos, 1), "dur": round(dur, 1),
             "portada": portada, "color": _color_dominante(portada),
             "app": "Dopamine"}
@@ -652,14 +697,16 @@ _DOPAMINE_COVERS = Path(os.environ.get("APPDATA", "")) / "Dopamine" / "Cache" / 
 _PORTADA_CACHE = {}
 
 
-def _dopamine_portada(artista, titulo=""):
+def _dopamine_portada(path="", artista="", titulo=""):
     """La portada del álbum que suena en Dopamine, sacada de SU caché:
     Dopamine guarda las portadas como album-{guid}.jpg y su SQLite
-    (Track → AlbumKey → AlbumArtwork) dice el guid de cada álbum.
-    '' si no hay ninguna (Dopamine no expone SMTC ni portadas)."""
+    (Track.Path → AlbumKey → AlbumArtwork.ArtworkID) dice el guid.
+    Se busca primero por Path exacto (la fila que suena) y, si falla,
+    por LIKE en título/artista. '' si no hay ninguna."""
     if not _DOPAMINE_DB.exists() or not _DOPAMINE_COVERS.exists():
         return ""
-    clave = ((artista or "").strip().lower(), (titulo or "").strip().lower())
+    clave = ((path or ""), (artista or "").strip().lower(),
+             (titulo or "").strip().lower())
     if clave in _PORTADA_CACHE:
         return _PORTADA_CACHE[clave]
     ruta = ""
@@ -668,16 +715,22 @@ def _dopamine_portada(artista, titulo=""):
         con = sqlite3.connect(f"file:{_DOPAMINE_DB}?mode=ro", uri=True,
                               timeout=2)
         try:
+            filas = []
+            if clave[0]:
+                # la fila que está sonando, por su path exacto
+                filas += con.execute(
+                    "SELECT a.ArtworkID FROM Track t "
+                    "JOIN AlbumArtwork a ON a.AlbumKey = t.AlbumKey "
+                    "WHERE t.Path = ? LIMIT 4", (clave[0],)).fetchall()
             sql = ("SELECT a.ArtworkID FROM Track t "
                    "JOIN AlbumArtwork a ON a.AlbumKey = t.AlbumKey ")
-            filas = []
-            if clave[1]:
+            if clave[2]:
                 filas += con.execute(sql +
                                      "WHERE lower(t.TrackTitle) LIKE ? "
-                                     "LIMIT 8", (f"%{clave[1]}%",)).fetchall()
-            if clave[0]:
+                                     "LIMIT 8", (f"%{clave[2]}%",)).fetchall()
+            if clave[1]:
                 filas += con.execute(sql + "WHERE lower(t.Artists) LIKE ? "
-                                     "LIMIT 8", (f"%{clave[0]}%",)).fetchall()
+                                     "LIMIT 8", (f"%{clave[1]}%",)).fetchall()
             for (artwork,) in filas:
                 aid = (artwork or "").strip()
                 if not aid:
