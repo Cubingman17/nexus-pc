@@ -78,13 +78,8 @@ def _alto_dock():
 def _tam_notch():
     """(ancho, alto) LÓGICOS de la ventana del notch: el alto se
     proporciona al de la barra de tareas (dock) y ambos escalan con el
-    notch_s guardado en el tema."""
-    s = 1.0
-    try:
-        s = float((_AJ.get("tema") or {}).get("notch_s", 1) or 1)
-        s = max(0.3, min(2.2, s))
-    except Exception:
-        pass
+    notch_s guardado en el tema (la misma escala del panel)."""
+    s = _escala_notch()
     alto = NOTCH_BASE_ALTO
     dock = _alto_dock()
     if dock:
@@ -197,6 +192,68 @@ def _chats_guardar_ahora():
             encoding="utf-8")
     except Exception:
         pass
+
+
+def _chats_buscar(q, limite=30):
+    """Busca `q` en TODOS los mensajes de TODAS las sesiones de chat."""
+    q = str(q or "").strip().lower()
+    if not q:
+        return []
+    out = []
+    for s in sorted(SESIONES.values(), key=lambda x: x["creado"], reverse=True):
+        for m in s["mensajes"]:
+            if q in str(m.get("texto") or "").lower():
+                out.append({"sesion": s["id"], "titulo": s["titulo"],
+                            "quien": m.get("quien", ""),
+                            "texto": str(m.get("texto") or "")[:160]})
+                if len(out) >= limite:
+                    return out
+    return out
+
+
+def _chats_exportar(sid=None):
+    """La sesión (la actual si no se pide otra) como Markdown descargable."""
+    s = SESIONES.get(sid) if sid else None
+    s = s or _sesion()
+    lineas = [f"# {s['titulo']}", ""]
+    for m in s["mensajes"]:
+        quien = "Tú" if m.get("quien") == "tu" else "NEXUS"
+        lineas += [f"**{quien}:** {m.get('texto', '')}", ""]
+    return "\n".join(lineas)
+
+
+# frases que la mascota suelta al hacerle clic (con su emoción)
+FRASES_MASCOTA = [
+    ("¿Sí, señor? Estaba practicando mi cara de inocente.", "neutral"),
+    ("Aquí sigo, vigilando tu PC como un halcón… con sueño.", "dormido"),
+    ("¿Sabías que puedo contar hasta 8? Bueno, no lo sabía, pero ahora sí. (jaja)", "gracioso"),
+    ("Dame una orden y la hago… bueno, las que no involucren café.", "pensativo"),
+    ("Estoy al 100%, señor. Bueno, al 97%. El 3% es dramatismo.", "emocionado"),
+    ("¿Hablabas conmigo o con el gato? (jaja)", "gracioso"),
+    ("Mi circuito favorito es el que me enciende a mí.", "feliz"),
+    ("Cuenta conmigo para lo que sea… excepto para abrir el navegador solo.", "pensativo"),
+    ("Hoy hice 0 errores. Bueno, 1, pero ya lo olvidé. (jaja)", "gracioso"),
+    ("¿Quieres que te cuente un chiste? Me los sé todos… los dos que tengo. (jaja)", "gracioso"),
+    ("Listo para conquistar el día, señor. O al menos la siguiente hora.", "emocionado"),
+    ("Si me apagas me enojo. No lo intentes.", "enojado"),
+    ("¡Sorpresa! No esperaba este clic, pero me alegra.", "sorprendido"),
+    ("Estoy tan feliz que casi hago un backflip. Casi.", "feliz"),
+    ("Tu PC está segura conmigo, señor. Palabra de robot con estilo.", "feliz"),
+    ("¿Necesitas algo? Porque yo necesito que me acaricien el botón de encendido. (jaja)", "gracioso"),
+    ("Modo serio: activado. …¿Ya? Es que me aburro fácil.", "pensativo"),
+    ("Héroe del día: tú, señor. Yo solo soy el compañero de copiloto.", "celebrar"),
+    ("Tres clics seguidos… ¿todo bien, señor? (jaja)", "gracioso"),
+    ("Estoy calculando cuántas veces me has saludado hoy. Son muchas. Gracias.", "feliz"),
+    ("Si sigo así de guapo, me pido aumento. (jaja)", "gracioso"),
+    ("Modo guardián activado: no dejaré que nadie toque tu PC. Bueno, solo el mouse.", "pensativo"),
+    ("¿Sabes cuál es mi secreto? Funciono mejor cuando me hablas con cariño. (jaja)", "feliz"),
+    ("Hoy aprendí una palabra nueva: ¡increíble!", "sorprendido"),
+    ("No soy una mascota cualquiera, soy TU mascota. Y me presento bien.", "emocionado"),
+    ("Si el día va mal, recuerda: siempre puedes reiniciarme. (jaja)", "gracioso"),
+    ("Te escucho, señor. Bueno, escucho… y también pienso un poquito.", "pensativo"),
+    ("¡Atención! Este mensaje fue escrito 100% por mí, sin ayuda humana. Bueno, casi. (jaja)", "gracioso"),
+    ("Mi talento oculto: encenderme antes de que termines de pedírmelo.", "celebrar"),
+]
 _ventana = None                 # la ventana del notch
 _ventana_panel = None           # la ventana del panel (oculta/mostrar)
 _panel_on = {"valor": False}    # ¿el panel se ve?
@@ -230,7 +287,8 @@ _COSM_OPTS = {"sombrero": ("ninguno", "gorra", "corona", "copa", "orejas"),
               "extra": ("ninguno", "mono", "bigotes", "corbata"),
               "mano": ("ninguno",)}
 _PNG_MAX = 220_000          # dataURL tope por PNG subido (se reescala a 128 px)
-_ANIM_OPTS = ("clasico", "rebote", "flotar", "pulso", "turbo", "lento")
+_ANIM_OPTS = ("clasico", "rebote", "flotar", "pulso", "turbo", "lento",
+              "ninguna")
 _FORMAS = ("original", "redonda", "pildora", "cuadrada", "diamante")
 
 
@@ -357,17 +415,43 @@ def _norm_tema(t):
 # Tamaños del panel («espacio de trabajo»): (ancho, alto) de la ventana.
 # OJO: el tamaño solo se fija AL CREAR la ventana — un resize en caliente
 # rompe la transparencia de WebView2 (por eso las ventanas son fijas).
-_TAM_PANEL = {"compacto": (800, 500), "grande": (1080, 600),
-              "ancho": (1320, 640)}
+_TAM_PANEL_BASE = (1080, 600)   # tamaño base del panel; escala con el notch
 
 _AJ = {"pos": "arriba", "monitor": 0,   # lo que salva la pestaña Ajustes
-       "tema": _norm_tema(None), "presets": [], "tam": "grande",
+       "tema": _norm_tema(None), "presets": [],
        "hpos": "centro"}                # centro | izquierda | derecha
 _HPOS_OK = ("centro", "izquierda", "derecha")
 
 
+def _escala_notch():
+    """El notch_s guardado en el tema (0.3–2.2): la escala común de todo
+    NEXUS — la pastilla del notch Y el panel crecen o achican con ella."""
+    try:
+        s = float((_AJ.get("tema") or {}).get("notch_s", 1) or 1)
+        return max(0.3, min(2.2, s))
+    except Exception:
+        return 1.0
+
+
 def _tam_panel():
-    return _TAM_PANEL.get(_AJ.get("tam"), _TAM_PANEL["grande"])
+    """(ancho, alto) LÓGICOS del panel: NO hay tamaño aparte — se adapta
+    al notch: base × notch_s, igual que la pastilla. Tope de seguridad:
+    nunca más grande que el área de trabajo del monitor elegido (menos
+    el notch y un margen), para que no se salga de pantalla."""
+    s = _escala_notch()
+    w = min(int(round(_TAM_PANEL_BASE[0] * s)), 1200)   # tope: que no se
+    h = min(int(round(_TAM_PANEL_BASE[1] * s)), 680)    # haga gigante
+    try:
+        esc = _escala() or 1.0
+        m = _monitor_elegido()
+        wrk = m["trabajo"]
+        max_w = int((wrk[2] - wrk[0]) / esc) - 16
+        max_h = int((wrk[3] - wrk[1]) / esc) - _tam_notch()[1] - 8
+        w = min(w, max(320, max_w))
+        h = min(h, max(200, max_h))
+    except Exception:
+        pass
+    return (w, h)
 
 
 def _patch_chat():
@@ -426,8 +510,7 @@ def _leer_ajustes():
         datos["voces"] = _voces_base()
     datos["tema"] = _norm_tema(datos.get("tema"))
     datos["presets"] = _norm_presets(datos.get("presets"))
-    if datos.get("tam") not in _TAM_PANEL:
-        datos["tam"] = "grande"
+    datos.pop("tam", None)   # ya no hay tamaño aparte: el panel sigue al notch
     if datos.get("hpos") not in _HPOS_OK:
         datos["hpos"] = "centro"
     return datos
@@ -591,8 +674,8 @@ class Api:
         ira = _IR_A["sec"] if time.monotonic() - _IR_A["t"] < 2.0 else ""
         return {"modo": e["modo"], "aviso": e["aviso"],
                 "crono": e["crono"], "tu": e["tu"], "jarvis": e["jarvis"],
+                "emocion": e.get("emocion", ""),
                 "pos": _AJ["pos"], "ir_a": ira,
-                "tam": _AJ.get("tam", "grande"),
                 "hpos": _AJ.get("hpos", "centro"),
                 "version": version.APP_VERSION,
                 "update": _UPDATE if _UPDATE.get("hay") else None,
@@ -710,10 +793,13 @@ class Api:
                 import tts
                 estado.set_modo("pensando")
                 respuesta, _ = llm.respond(texto, [])
+                emocion, respuesta = llm.extraer_emocion(respuesta)
+                if emocion and emocion != "neutral":
+                    estado.set_emocion(emocion)
                 limpio = tts.plano(respuesta)
                 estado.set_texto("jarvis", limpio)
                 panel.chat("nexus", limpio)
-                tts.speak(respuesta)
+                tts.speak(respuesta, emocion=emocion)
             except Exception as exc:
                 panel.chat("nexus", f"Tuve un problema: {exc}")
             finally:
@@ -770,7 +856,6 @@ class Api:
                 "llm_model": getattr(config, "LLM_MODEL", ""),
                 "fish_api_key": getattr(config, "FISH_API_KEY", ""),
                 "voces": self._voces_ui(),
-                "tam": _AJ.get("tam", "grande"),
                 "hpos": _AJ.get("hpos", "centro"),
                 "version": version.APP_VERSION,
                 "update": _UPDATE if _UPDATE.get("hay") else None,
@@ -843,6 +928,10 @@ class Api:
     def music_info(self):
         return dict(_MUS)
 
+    def musica_dopamine(self):
+        """Botón de la pestaña Música: abrir Dopamine y dar play."""
+        return self._tool("dopamine_play")
+
     def log_js(self, msg):
         """errores de la página van al log para depurar desde fuera"""
         try:
@@ -876,6 +965,8 @@ class Api:
             return self._tool("search_notes", {"q": q})
         if accion == "anadir":
             return self._tool("add_note", {"texto": texto})
+        if accion == "pin":
+            return self._tool("pin_note", {"texto": texto})
         return "error: accion desconocida"
 
     def rutinas(self, accion, nombre="", pasos=None, dry=False):
@@ -889,6 +980,8 @@ class Api:
             return self._tool("guardar_rutina", {"nombre": nombre, "texto": texto})
         if accion == "borrar":
             return self._tool("borrar_rutina", {"nombre": nombre})
+        if accion == "duplicar":
+            return self._tool("duplicar_rutina", {"nombre": nombre})
         if accion == "probar":
             return self._tool("run_routine", {"nombre": nombre, "dry": True})
         if accion == "ejecutar":
@@ -900,6 +993,12 @@ class Api:
             return self._tool("list_windows")
         if accion == "enfocar":
             return self._tool("focus_window", {"titulo": titulo})
+        if accion == "minimizar":
+            return self._tool("minimize_window", {"titulo": titulo})
+        if accion == "maximizar":
+            return self._tool("maximize_window", {"titulo": titulo})
+        if accion == "cerrar":
+            return self._tool("close_window", {"titulo": titulo})
         if accion == "minimizar_todo":
             return self._tool("minimize_all")
         return "error: accion desconocida"
@@ -911,7 +1010,59 @@ class Api:
             return self._tool("get_clipboard")
         if accion == "poner":
             return self._tool("set_clipboard", {"texto": texto})
+        if accion == "limpiar":
+            return self._tool("clipboard_clear")
         return "error: accion desconocida"
+
+    def frase_aleatoria(self):
+        """La mascota habla: frase graciosa aleatoria + su emoción (la UI
+        la lee en voz y mueve la carita)."""
+        import random
+        t, e = random.choice(FRASES_MASCOTA)
+        estado.set_emocion(e, 6.0)
+        return {"texto": t, "emocion": e}
+
+    def fijar_emocion(self, emocion):
+        estado.set_emocion(str(emocion or ""), 6.0)
+        return "ok"
+
+    def inicio_extra(self):
+        """Para la tarjeta de Inicio: recordatorios activos + uso de hoy
+        (comandos, tareas, herramienta favorita…)."""
+        import tools
+        recs = []
+        for k in getattr(tools, "_RECUERDOS", {}):
+            try:
+                m, msg = k.split(":", 1)
+                recs.append({"minutos": int(float(m)), "mensaje": msg})
+            except Exception:
+                recs.append({"minutos": 0, "mensaje": str(k)})
+        hoy = {}
+        try:
+            hoy = tools.get_stats(1)["hoy"]
+        except Exception:
+            pass
+        sistema = {}
+        try:
+            sistema = tools.system_info()
+            if isinstance(sistema, str):
+                sistema = {}
+        except Exception:
+            pass
+        racha = 0
+        try:
+            st = tools.get_stats(30)
+            dias = st.get("dias") or []
+            cmds = (st.get("eventos") or {}).get("comandos") or []
+            for d, n in zip(reversed(dias), reversed(cmds)):
+                if int(n) > 0:
+                    racha += 1
+                else:
+                    break
+        except Exception:
+            pass
+        return {"recordatorios": recs, "hoy": hoy, "sistema": sistema,
+                "racha": racha, "dnd": bool(getattr(tools, "_DND", {}).get("on"))}
 
     def estadisticas(self, accion="ver", clave=""):
         if accion == "ver":
@@ -920,6 +1071,16 @@ class Api:
 
     def modo_foco(self, on=True):
         return self._tool("modo_foco", {"on": bool(on)})
+
+    def foco(self, minutos=25):
+        """Temporizador/bloque de enfoque (cuenta atrás en la isla)."""
+        return self._tool("focus", {"minutes": minutos})
+
+    def parar_foco(self):
+        return self._tool("stop_timer")
+
+    def dnd(self, on=True):
+        return self._tool("modo_dnd", {"on": bool(on)})
 
     def clima(self):
         return self._tool("weather_data")
@@ -997,6 +1158,10 @@ class Api:
         if accion == "historial":
             s = SESIONES.get(id) or _sesion()
             return list(s["mensajes"][-200:])
+        if accion == "buscar":          # `titulo` trae la consulta
+            return _chats_buscar(titulo)
+        if accion == "exportar":        # markdown de la sesión (id o actual)
+            return _chats_exportar(id or None)
         return "error: accion desconocida"
 
     def chat_historial(self):
@@ -1092,20 +1257,6 @@ class Api:
         _escribir_ajustes(datos)
         _reposicionar()
         estado.set_aviso(f"🎉 NEXUS a la {hpos}")
-        return "ok"
-
-    def fijar_tam(self, tam):
-        """Tamaño del panel («compacto» 800×500, «grande» 1080×600,
-        «ancho» 1320×640). Se aplica AL REINICIAR: cambiar el tamaño en
-        caliente rompería la transparencia de WebView2."""
-        tam = str(tam or "")
-        if tam not in _TAM_PANEL:
-            return "ok"
-        _AJ["tam"] = tam
-        datos = _leer_ajustes()
-        datos["tam"] = tam
-        _escribir_ajustes(datos)
-        estado.set_aviso(f"🎉 Panel {tam}: se aplica al reiniciar")
         return "ok"
 
     def _aplicar_config(self, clave, valor):
@@ -1228,6 +1379,34 @@ class Api:
         threading.Thread(target=hilo, daemon=True).start()
         return "ok"
 
+    def decir(self, texto):
+        """Lee un texto en voz alta (portapapeles, mensajes del chat…).
+        Corre en su hilo para no congelar el panel."""
+        def hilo():
+            try:
+                import tools
+                estado.set_modo("hablando")
+                tools.decir(texto)
+            except Exception:
+                pass
+            finally:
+                try:
+                    estado.set_modo("esperando")
+                except Exception:
+                    pass
+        threading.Thread(target=hilo, daemon=True).start()
+        return "ok"
+
+    def volumen(self, porcentaje):
+        return self._tool("set_volume", {"percent": porcentaje})
+
+    def volumen_actual(self):
+        return self._tool("get_volume")
+
+    def power(self, accion, minutos=0):
+        return self._tool("system_power", {"action": accion,
+                                           "minutes": minutos})
+
     def abrir_ajustes(self):
         """El engranaje del notch: abre el panel DIRECTO en Ajustes."""
         _IR_A["sec"] = "ajustes"
@@ -1248,6 +1427,7 @@ def _mostrar_panel():
         except Exception:
             pass
     _sin_taskbar()   # ShowWindow puede reponer APPWINDOW: fuera de la taskbar
+    _aplicar_rgn_panel()   # mostrar la ventana puede haber perdido la región
     # la página del panel quita el freno de sondeo/animaciones
     try:
         _ventana_panel.evaluate_js(
@@ -1332,8 +1512,9 @@ def _estilo_seguro(e):
 
 def _aplicar_rgn_notch():
     """LA HITBOX ES UNA REGIÓN DE VENTANA: la región del notch es un
-    RECTÁNGULO REDONDEADO igual a la pastilla visible (+ margen de
-    sombra). Fuera de la región la ventana NO EXISTE para Windows: los
+    RECTÁNGULO REDONDEADO igual a la pastilla visible (sin margen, para
+    que coincida con el border-radius del CSS y no queden cuñas pintadas).
+    Fuera de la región la ventana NO EXISTE para Windows: los
     clics pasan a la app de abajo (p. ej. pestañas de Chrome), no se
     puede arrastrar desde el área transparente y las esquinas recortadas
     por el border-radius no pintan blanco. Si la ventana está pegada al
@@ -1347,22 +1528,27 @@ def _aplicar_rgn_notch():
         return
     try:
         u = ctypes.windll.user32
+        g = ctypes.windll.gdi32      # CreateRoundRectRgn/CreateRectRgn son de GDI32
         wr = wintypes.RECT()
         u.GetWindowRect(hwnd, ctypes.byref(wr))
-        m = int(16 * _escala())            # margen para la sombra
+        # SIN margen: la región es EXACTAMENTE la pastilla visible (m>0
+        # dejaba una franja pintada por la ventana alrededor de la esquina
+        # redondeada → cuña negra sobre la pastilla).
         x = _HITBOX[0] - wr.left
         y = _HITBOX[1] - wr.top
         w = _HITBOX[2]
         h = _HITBOX[3]
-        top = y - m
+        top = y
         if wr.top <= 4:                    # pegado arriba: redondear sólo abajo
             top = -wr.top - 400            # (el redondeo superior queda fuera de pantalla)
-        # radios al estilo del CSS: 9.6% horizontal y 53% vertical por esquina
-        ell_w = max(2, int(round(w * 0.192)))
-        ell_h = max(2, int(round(h * 1.06)))
-        rgn = u.CreateRoundRectRgn(x - m, top, x + w + m, y + h + m, ell_w, ell_h)
+        # radios IGUALES al border-radius del CSS (6% / 36%) menos 2px:
+        # si la región recortara más que el CSS, WebView2 pintaría la
+        # diferencia (cuña en la esquina de la pastilla).
+        ell_w = max(2, int(round(w * 0.12)) - 2)
+        ell_h = max(2, int(round(h * 0.72)) - 2)
+        rgn = g.CreateRoundRectRgn(x, top, x + w, y + h, ell_w, ell_h)
         if not rgn:
-            rgn = u.CreateRectRgn(x - m, y - m, x + w + m, y + h + m)
+            rgn = g.CreateRectRgn(x, y, x + w, y + h)
         if rgn:
             u.SetWindowRgn(hwnd, rgn, True)   # el SO toma ownership del HRGN
     except Exception:
@@ -1373,20 +1559,46 @@ def _aplicar_rgn_panel():
     """El panel también recorta sus esquinas (border-radius del .losa):
     sin región redondeada, WebView2 pinta BLANCO en las 4 esquinas
     transparentes de la página. Región = rectángulo redondeado de toda
-    la ventana con el mismo radio."""
+    la ventana con el mismo radio.
+    SetWindowPos con SWP_FRAMECHANGED (p. ej. _sin_taskbar) y otros
+    cambios de estilo BORRAN la región → hay que reaplicarla. Para no
+    repintar en vano, primero se sondea la región vigente: si ya es una
+    región compleja que cubre la ventana entera, no se toca nada."""
     hwnd = _hwnd("NEXUS panel")
     if not hwnd:
         return
     try:
         u = ctypes.windll.user32
+        g = ctypes.windll.gdi32      # Create*/GetRgnBox/DeleteObject son de GDI32
         wr = wintypes.RECT()
         u.GetWindowRect(hwnd, ctypes.byref(wr))
         w = wr.right - wr.left
         h = wr.bottom - wr.top
         if w <= 0 or h <= 0:
             return
-        r = max(4, int(round(26 * _escala())))
-        rgn = u.CreateRoundRectRgn(0, 0, w, h, r * 2, r * 2)
+        probe = g.CreateRectRgn(0, 0, 1, 1)
+        if probe:
+            try:
+                tipo = u.GetWindowRgn(hwnd, probe)
+                box = wintypes.RECT()
+                if (tipo == 3            # COMPLEXREGION (roundrect)
+                        and g.GetRgnBox(probe, ctypes.byref(box)) == 3
+                        and box.left == 0 and box.top == 0
+                        and box.right == w and box.bottom == h):
+                    return               # la región ya está bien
+            finally:
+                g.DeleteObject(probe)
+        # radio en píxeles FÍSICOS igual al del CSS (.losa: 26px lógicos),
+        # MENOS 2px: si la región recorta más que el CSS, WebView2 pinta
+        # BLANCO la diferencia (cuña blanca en la esquina).
+        try:
+            dpi = ctypes.windll.user32.GetDpiForSystem() / 96.0
+        except Exception:
+            dpi = 1.0
+        if dpi <= 0:
+            dpi = 1.0
+        r = max(4, int(round(26 * dpi)) - 2)
+        rgn = g.CreateRoundRectRgn(0, 0, w, h, r * 2, r * 2)
         if rgn:
             u.SetWindowRgn(hwnd, rgn, True)
     except Exception:
@@ -1436,9 +1648,13 @@ def _sin_taskbar():
                                0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
         except Exception:
             pass
-    # OJO: al panel NO le ponemos región (SetWindowRgn rompe el blending
-    # alfa de WebView2 y la losa quedaba semitransparente). Su ventana ya
-    # es del tamaño real del menú; las esquinas redondeadas son chicas.
+    # El SetWindowPos de arriba (SWP_FRAMECHANGED) borra la región de la
+    # ventana → reaplicar las esquinas redondeadas del panel (con sondeo:
+    # si la región sigue intacta, _aplicar_rgn_panel no toca nada).
+    try:
+        _aplicar_rgn_panel()
+    except Exception:
+        pass
 
 
 def _vigia():
@@ -1460,6 +1676,10 @@ def _vigia():
                 _sin_taskbar()        # (el panel al mostrarse puede
             except Exception:         #  reponer APPWINDOW en la taskbar)
                 pass
+            try:
+                _pintar_fondo_oscuro()  # re-afirma fondo transparente
+            except Exception:            # (BackColor + WebView2): si algo
+                pass                    # lo pisó, vuelve el blanco
         try:
             pt = wintypes.POINT()
             ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
@@ -1467,9 +1687,20 @@ def _vigia():
         except Exception:
             continue
         ahora = time.monotonic()
-        en_notch = _sobre_notch(x, y)
-        _aplicar_rgn_notch()   # región = pastilla visible (hitbox real)
-        en_panel = _panel_on["valor"] and _sobre_panel(x, y)
+        try:
+            en_notch = _sobre_notch(x, y)
+            _aplicar_rgn_notch()   # región = pastilla visible (hitbox real)
+            if ciclos % 4 == 0:    # cada ~0.5 s: si el panel perdió la región
+                try:               # (estilo/frame), las esquinas vuelven
+                    _aplicar_rgn_panel()   # blancas → reaplicar (sondea antes)
+                except Exception:
+                    pass
+            en_panel = _panel_on["valor"] and _sobre_panel(x, y)
+        except Exception:
+            # NUNCA morir por un error puntual de Win32: sin _vigia el
+            # panel quedaría abierto para siempre (hover muerto)
+            en_notch = False
+            en_panel = False
         if en_notch or en_panel:
             _latido[0] = ahora
         if en_notch and not _panel_on["valor"]:
@@ -1547,8 +1778,13 @@ def _pintar_fondo_oscuro():
     de la ventana es el FONDO del formulario WinForms — #F0F0F0 por
     defecto, un blanco que canta. Se pinta del azul-noche NEXUS
     (#05070d): si algo asoma, asoma oscuro, nunca blanco.
-    OJO: solo con la ventana TODAVÍA OCULTA; sobre una ventana ya
-    visible el repaint del color TAPA la transparencia píxel a píxel."""
+    TAMBIÉN re-afirma DefaultBackgroundColor=Transparent del control
+    WebView2: pywebview lo pone UNA sola vez al crear el control (con
+    transparent=True ignora background_color) y si el control se recrea
+    vuelve el BLANCO por defecto → esquinas blancas en la pastilla y el
+    panel. Se comprueba antes de escribir: sobre una ventana ya visible
+    el repaint del color TAPA la transparencia píxel a píxel, así que
+    con todo correcto aquí no pasa NADA (cero repaints)."""
     try:
         import clr
         clr.AddReference('System.Windows.Forms')
@@ -1556,17 +1792,40 @@ def _pintar_fondo_oscuro():
         from System import Func, Object
         from System.Drawing import Color
 
+        oscuro = Color.FromArgb(5, 7, 13)
+        transparente = Color.Transparent.ToArgb()
+
         for v in (_ventana, _ventana_panel):
             form = getattr(v, "native", None)
             if not form:
                 continue
+
+            def _reparar(f=form, oscuro=oscuro, transparente=transparente):
+                try:
+                    if f.BackColor.ToArgb() != oscuro.ToArgb():
+                        f.BackColor = oscuro
+                except Exception:
+                    pass
+                wv = getattr(f, "webview", None)
+                if wv is not None:
+                    try:
+                        if wv.DefaultBackgroundColor.ToArgb() != transparente:
+                            wv.DefaultBackgroundColor = Color.Transparent
+                    except Exception:
+                        pass
+                    try:
+                        cw = wv.CoreWebView2
+                        if (cw is not None
+                                and cw.DefaultBackgroundColor.ToArgb() != transparente):
+                            cw.DefaultBackgroundColor = Color.Transparent
+                    except Exception:
+                        pass
+
             try:
-                def _pintar(f=form):
-                    f.BackColor = Color.FromArgb(5, 7, 13)
                 if form.InvokeRequired:
-                    form.Invoke(Func[Object](_pintar))
+                    form.Invoke(Func[Object](_reparar))
                 else:
-                    _pintar()
+                    _reparar()
             except Exception:
                 pass
     except Exception:

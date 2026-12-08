@@ -47,6 +47,8 @@ APP_ALIASES = {
     "minecraft": "minecraft:",   # Minecraft Bedrock (tienda de Microsoft)
     "arduino": "arduino ide", "arduino ide": "arduino ide",
     "dopamine": "dopamine",
+    "música": "dopamine", "musica": "dopamine", "music": "dopamine",
+    "reproductor": "dopamine", "reproductor de música": "dopamine",
 }
 
 # Rutas de instalación típicas para apps que no están ni en PATH ni App Paths
@@ -56,6 +58,7 @@ APP_PATHS = {
         r"C:\Program Files\Arduino IDE\Arduino IDE.exe",
     ],
     "dopamine": [
+        r"C:\Program Files (x86)\Dopamine\Dopamine.exe",
         r"C:\Program Files\Dopamine\Dopamine.exe",
         os.path.expandvars(r"%LOCALAPPDATA%\Programs\Dopamine\Dopamine.exe"),
     ],
@@ -339,9 +342,8 @@ def music_info():
         mgr = _smtc_manager()
         s = _sesion_actual(mgr)
         if s is None:
-            return {"sonando": False, "titulo": "", "artista": "", "album": "",
-                    "estado": "stopped", "pos": 0, "dur": 0, "portada": "",
-                    "app": ""}
+            # sin SMTC: Dopamine se lee por su VENTANA (no expone SMTC)
+            return _con_color(_info_dopamine())
         props = _run_aw(s.try_get_media_properties_async())
         estados = {0: "closed", 1: "opened", 2: "changing", 3: "stopped",
                    4: "playing", 5: "paused"}
@@ -358,15 +360,65 @@ def music_info():
             app = s.source_app_user_model_id
         except Exception:
             pass
-        return {"sonando": est in ("playing", "paused", "changing"),
+        return _con_color({"sonando": est in ("playing", "paused", "changing"),
                 "titulo": props.title or "", "artista": props.artist or "",
                 "album": props.album_title or "", "estado": est,
                 "pos": round(pos, 1), "dur": round(dur, 1),
-                "portada": _leer_portada(props.thumbnail), "app": app or ""}
+                "portada": _leer_portada(props.thumbnail), "app": app or ""})
     except Exception as exc:
-        return {"sonando": False, "error": f"{type(exc).__name__}: {exc}",
+        return _con_color({"sonando": False, "error": f"{type(exc).__name__}: {exc}",
                 "titulo": "", "artista": "", "album": "", "estado": "stopped",
-                "pos": 0, "dur": 0, "portada": "", "app": ""}
+                "pos": 0, "dur": 0, "portada": "", "app": ""})
+
+
+# ── color dominante de una portada (como Dopamine con su etiqueta) ──
+_COLOR_CACHE = {}
+
+
+def _color_dominante(ruta):
+    """El color más VIVO de una portada (saturado y no-negro), en
+    '#rrggbb'. Sirve para teñir la página de Música con los colores de
+    la canción, igual que hace Dopamine con el nombre del artista."""
+    if not ruta:
+        return ""
+    if ruta in _COLOR_CACHE:
+        return _COLOR_CACHE[ruta]
+    color = ""
+    try:
+        from PIL import Image
+        img = Image.open(ruta).convert("RGB")
+        img.thumbnail((48, 48))
+        q = img.quantize(colors=6)
+        pal = q.getpalette()
+        cont = q.getcolors() or []
+        mejor = None
+        for n, idx in cont:
+            r, g, b = pal[idx * 3: idx * 3 + 3]
+            mx, mn = max(r, g, b), min(r, g, b)
+            if mx < 40:                      # casi negro → descartar
+                continue
+            puntos = n * (mx - mn + 1) * (mx + 1)   # premia vivo+brillante
+            if mejor is None or puntos > mejor[0]:
+                mejor = (puntos, (r, g, b))
+        if mejor is None and cont:
+            n, idx = max(cont)
+            r, g, b = pal[idx * 3: idx * 3 + 3]
+            mejor = (0, (r, g, b))
+        if mejor:
+            color = "#{:02x}{:02x}{:02x}".format(*mejor[1])
+    except Exception:
+        color = ""
+    _COLOR_CACHE[ruta] = color
+    if len(_COLOR_CACHE) > 30:
+        _COLOR_CACHE.pop(next(iter(_COLOR_CACHE)))
+    return color
+
+
+def _con_color(info):
+    """Añade a un dict de music_info el color dominante de su portada."""
+    if isinstance(info, dict):
+        info["color"] = _color_dominante(info.get("portada") or "")
+    return info
 
 
 def music_control(accion):
@@ -376,6 +428,21 @@ def music_control(accion):
         mgr = _smtc_manager()
         s = _sesion_actual(mgr)
         if s is None:
+            # sin SMTC: si Dopamine está abierto se controla con las
+            # TECLAS MULTIMEDIA (él mismo las coge)
+            if _dopamine_ventana()[0] or (_dopamine_pico() or 0) > 0:
+                teclas = {"play": 0xB3, "pause": 0xB3, "toggle": 0xB3,
+                          "play_pause": 0xB3, "reproducir": 0xB3,
+                          "reanudar": 0xB3, "pausar": 0xB3, "cambia": 0xB3,
+                          "next": 0xB0, "siguiente": 0xB0, "salta": 0xB0,
+                          "salto": 0xB0, "prev": 0xB1, "previous": 0xB1,
+                          "anterior": 0xB1, "vuelve": 0xB1,
+                          "stop": 0xB2, "parar": 0xB2}
+                vk = teclas.get(a)
+                if vk is not None:
+                    _tecla_media(vk)
+                    time.sleep(0.5)
+                    return music_info()
             return "No hay nada sonando ahora, señor."
         import asyncio
         if a in ("play", "reproducir", "reanudar"):
@@ -428,6 +495,255 @@ def list_music_sessions():
         return out
     except Exception as exc:
         return f"error: {type(exc).__name__}: {exc}"
+
+
+def _tecla_media(vk):
+    """Presiona una tecla multimedia (play/pause, next, prev)."""
+    import ctypes
+    u = ctypes.windll.user32
+    u.keybd_event(vk, 0, 0, 0)
+    u.keybd_event(vk, 0, 2, 0)      # KEYEVENTF_KEYUP
+
+
+def _dopamine_ventana():
+    """(hwnd, título) de la ventana PRINCIPAL de Dopamine, visible o no
+    (cuando está en la bandeja sigue existiendo). Dopamine NO expone
+    SMTC: el título de su ventana es «Artista - Canción». Tiene ventanas
+    auxiliares (CiceroUIWndFrame, IME) que hay que descartar."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    candidatas = []          # (puntos, hwnd, título)
+    BASURA = {"cicerouiwndframe", "default ime", "msctfime ui"}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, l):
+        buf = ctypes.create_unicode_buffer(256)
+        if u.GetWindowTextW(h, buf, 256) and buf.value.strip():
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            try:
+                ph = k.OpenProcess(0x0410, False, pid.value)
+                if ph:
+                    b = ctypes.create_unicode_buffer(256)
+                    sz = wintypes.DWORD(256)
+                    es = k.QueryFullProcessImageNameW(ph, 0, b,
+                                                      ctypes.byref(sz))
+                    k.CloseHandle(ph)
+                    if es and (b.value or "").lower().endswith("dopamine.exe"):
+                        titulo = buf.value.strip()
+                        vis = bool(u.IsWindowVisible(h))
+                        puntos = 0
+                        if vis:
+                            puntos += 4
+                        if " - " in titulo:
+                            puntos += 2      # «Artista - Canción»
+                        if titulo.lower() not in BASURA:
+                            puntos += 1
+                        candidatas.append((puntos, h, titulo))
+            except Exception:
+                pass
+        return True
+
+    u.EnumWindows(cb, 0)
+    if not candidatas:
+        return None, ""
+    candidatas.sort(key=lambda c: -c[0])
+    return candidatas[0][1], candidatas[0][2]
+
+
+def _dopamine_pico():
+    """Pico de audio de Dopamine (0..1): >0 = está SONANDO de verdad.
+    None si no hay medidor disponible."""
+    if not _PYCAW:
+        return None
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+        from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+        pico = None
+        for s in AudioUtilities.GetAllSessions():
+            try:
+                if s.Process and (s.Process.name() or "").lower().startswith("dopamine"):
+                    m = s._ctl.QueryInterface(IAudioMeterInformation)
+                    v = float(m.GetPeakValue())
+                    pico = v if pico is None else max(pico, v)
+            except Exception:
+                pass
+        return pico
+    except Exception:
+        return None
+
+
+_DOP_PROG = {"pos": 0.0, "dur": 0.0, "t": 0.0, "playing": False}
+
+
+def _dopamine_progreso(estado):
+    """Posición REAL de la canción en Dopamine: su SQLite guarda la cola
+    (QueuedTrack.ProgressSeconds) y cada Track su Duration (en ms).
+    Si está sonando, se suma el tiempo transcurrido desde la última
+    lectura para que la barra avance sola entre lecturas."""
+    import time as _t
+    ahora = _t.monotonic()
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{_DOPAMINE_DB}?mode=ro", uri=True,
+                              timeout=2)
+        try:
+            fila = con.execute(
+                "SELECT q.ProgressSeconds, t.Duration FROM QueuedTrack q "
+                "LEFT JOIN Track t ON t.Path = q.Path "
+                "WHERE q.IsPlaying = 1 ORDER BY q.OrderID DESC LIMIT 1"
+            ).fetchone()
+            if not fila:
+                fila = con.execute(
+                    "SELECT q.ProgressSeconds, t.Duration FROM QueuedTrack q "
+                    "LEFT JOIN Track t ON t.Path = q.Path "
+                    "ORDER BY q.OrderID DESC LIMIT 1").fetchone()
+        finally:
+            con.close()
+        if fila:
+            db_pos = float(fila[0] or 0)
+            dur = float(fila[1] or 0) / 1000.0      # Duration viene en ms
+            p = _DOP_PROG
+            if estado == "playing" and p["playing"] and dur > 0:
+                pos = max(db_pos, p["pos"] + (ahora - p["t"]))
+            else:
+                pos = db_pos
+            p["pos"] = pos
+            p["dur"] = dur
+            p["t"] = ahora
+            p["playing"] = (estado == "playing")
+    except Exception:
+        pass
+    return _DOP_PROG["pos"], _DOP_PROG["dur"]
+
+
+def _info_dopamine():
+    """music_info() para Dopamine (no tiene SMTC): el título de su
+    ventana trae «Artista - Canción», el medidor de audio dice si
+    suena, la SQLite da la posición/duración reales y la caché la
+    portada + su color dominante."""
+    hwnd, titulo = _dopamine_ventana()
+    if not hwnd or not titulo:
+        return {"sonando": False, "titulo": "", "artista": "", "album": "",
+                "estado": "stopped", "pos": 0, "dur": 0, "portada": "",
+                "color": "", "app": ""}
+    artista, cancion = titulo, titulo
+    if " - " in titulo:
+        artista, cancion = titulo.split(" - ", 1)
+    pico = _dopamine_pico()
+    if pico is None:
+        estado = "playing"          # sin medidor: asumir sonando
+    else:
+        estado = "playing" if pico > 0.005 else "paused"
+    pos, dur = _dopamine_progreso(estado)
+    portada = _dopamine_portada(artista, cancion)
+    return {"sonando": estado == "playing", "titulo": cancion,
+            "artista": artista, "album": "", "estado": estado,
+            "pos": round(pos, 1), "dur": round(dur, 1),
+            "portada": portada, "color": _color_dominante(portada),
+            "app": "Dopamine"}
+
+
+_DOPAMINE_DB = Path(os.environ.get("APPDATA", "")) / "Dopamine" / "Dopamine.db"
+_DOPAMINE_COVERS = Path(os.environ.get("APPDATA", "")) / "Dopamine" / "Cache" / "CoverArt"
+_PORTADA_CACHE = {}
+
+
+def _dopamine_portada(artista, titulo=""):
+    """La portada del álbum que suena en Dopamine, sacada de SU caché:
+    Dopamine guarda las portadas como album-{guid}.jpg y su SQLite
+    (Track → AlbumKey → AlbumArtwork) dice el guid de cada álbum.
+    '' si no hay ninguna (Dopamine no expone SMTC ni portadas)."""
+    if not _DOPAMINE_DB.exists() or not _DOPAMINE_COVERS.exists():
+        return ""
+    clave = ((artista or "").strip().lower(), (titulo or "").strip().lower())
+    if clave in _PORTADA_CACHE:
+        return _PORTADA_CACHE[clave]
+    ruta = ""
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{_DOPAMINE_DB}?mode=ro", uri=True,
+                              timeout=2)
+        try:
+            sql = ("SELECT a.ArtworkID FROM Track t "
+                   "JOIN AlbumArtwork a ON a.AlbumKey = t.AlbumKey ")
+            filas = []
+            if clave[1]:
+                filas += con.execute(sql +
+                                     "WHERE lower(t.TrackTitle) LIKE ? "
+                                     "LIMIT 8", (f"%{clave[1]}%",)).fetchall()
+            if clave[0]:
+                filas += con.execute(sql + "WHERE lower(t.Artists) LIKE ? "
+                                     "LIMIT 8", (f"%{clave[0]}%",)).fetchall()
+            for (artwork,) in filas:
+                aid = (artwork or "").strip()
+                if not aid:
+                    continue
+                if not aid.startswith("album-"):    # el ArtworkID de la
+                    aid = "album-" + aid             # DB ya trae el prefijo
+                for ext in (".jpg", ".jpeg", ".png"):
+                    p = _DOPAMINE_COVERS / (aid + ext)
+                    if p.is_file() and p.stat().st_size > 100:
+                        ruta = str(p)
+                        break
+                if ruta:
+                    break
+        finally:
+            con.close()
+    except Exception:
+        ruta = ""
+    _PORTADA_CACHE[clave] = ruta
+    if len(_PORTADA_CACHE) > 40:      # no crecer para siempre
+        _PORTADA_CACHE.pop(next(iter(_PORTADA_CACHE)))
+    return ruta
+
+
+def _sesion_de(mgr, palabra):
+    """La sesión SMTC de una app concreta (p. ej. «dopamine»)."""
+    try:
+        for s in mgr.get_sessions():
+            try:
+                app = (s.source_app_user_model_id or "").lower()
+            except Exception:
+                app = ""
+            if palabra in app:
+                return s
+    except Exception:
+        pass
+    return None
+
+
+def dopamine_play():
+    """«Pon música»: abre DOPAMINE (el reproductor de Dante) y le da play
+    con la TECLA MULTIMEDIA — así Dopamine sigue justo donde lo dejó.
+    Si ya está sonando, no toca nada."""
+    pico = _dopamine_pico()
+    if pico is not None and pico > 0.005:
+        return "Dopamine ya estaba al aire, señor."
+    hwnd, _ = _dopamine_ventana()
+    if not hwnd:
+        ruta = _find_app("dopamine")
+        if not ruta:
+            return ("No encontré Dopamine instalado, señor. Instálalo o "
+                    "revisa su ruta en APP_PATHS de tools.py.")
+        try:
+            subprocess.Popen([ruta], cwd=os.path.dirname(ruta))
+        except Exception as exc:
+            return f"No pude abrir Dopamine: {exc}"
+        # esperar a que el proceso levante (carga su colección)
+        for _ in range(20):                 # ~10 s
+            time.sleep(0.5)
+            if _dopamine_ventana()[0] or _dopamine_pico() is not None:
+                break
+    _tecla_media(0xB3)                      # VK_MEDIA_PLAY_PAUSE
+    time.sleep(0.8)
+    info = _info_dopamine()
+    tit = info.get("titulo") if isinstance(info, dict) else ""
+    return ("Música al aire por Dopamine, señor."
+            + (f" Sigue con «{tit}»." if tit else ""))
 
 
 def open_app(name):
@@ -535,13 +851,13 @@ def _disparar_recordatorio(delay, message, cancelar=None):
             return
     else:
         time.sleep(max(0, delay))
-    import tts
-    if _WINDOWS:
-        for _ in range(2):
-            winsound.Beep(880, 300)
-            time.sleep(0.1)
     estado.set_aviso(f"⏰ {message}")
-    tts.speak(f"Recordatorio: {message}")
+    if not _DND["on"]:                      # en No Molestar: solo visual
+        if _WINDOWS:
+            for _ in range(2):
+                winsound.Beep(880, 300)
+                time.sleep(0.1)
+        _avisar_suave(f"Recordatorio: {message}")
 
 
 def set_volume(percent):
@@ -1278,6 +1594,7 @@ def check_habit(name, count=1):
     racha = _racha_habito(h)
     if antes < meta <= nuevo:
         _aviso(f"🎉 ¡Meta cumplida!")
+        estado.set_emocion("celebrar", 6.0)
         return (f"¡Meta cumplida para «{h['nombre']}»: {nuevo} de {meta}! "
                 f"Racha de {racha} día" + ("s." if racha != 1 else "."))
     return f"«{h['nombre']}»: {nuevo} de {meta} hoy. Racha de {racha} día" + ("s." if racha != 1 else ".")
@@ -1413,6 +1730,7 @@ def _correr_foco(minutos, cancelar, tick=1.0):
         estado.set_crono(f"{mm:02d}:{ss:02d}")
     estado.set_crono("")
     estado.set_aviso("🎉 ¡Enfoque completado!")
+    estado.set_emocion("celebrar", 6.0)
     try:
         import tts
         if _WINDOWS:
@@ -1433,6 +1751,132 @@ def stop_timer():
     cancelar.set()
     estado.set_crono("")
     return "Temporizador cancelado."
+
+
+_RECUERDOS = {}   # clave -> threading.Event de cancelación
+
+
+def remind_every(minutes, message):
+    """Recordatorio recurrente: avisa en voz cada N minutos hasta cancelarlo
+    («recuérdame beber agua cada 30 minutos», «cada hora párate a estirar»)."""
+    try:
+        minutos = max(1, min(24 * 60, int(float(minutes))))
+    except (TypeError, ValueError):
+        return "Dime cada cuántos minutos, señor."
+    message = str(message or "").strip() or "Recordatorio"
+    cancelar = threading.Event()
+    clave = f"{minutos}:{message[:40]}"
+    if clave in _RECUERDOS:
+        _RECUERDOS[clave].set()          # reemplaza al anterior igual
+    _RECUERDOS[clave] = cancelar
+
+    def _loop():
+        while not cancelar.wait(minutos * 60):
+            estado.set_aviso(f"⏰ {message}")
+            if not _DND["on"]:              # en No Molestar: solo visual
+                try:
+                    if _WINDOWS:
+                        winsound.Beep(880, 300)
+                    _avisar_suave(f"Recordatorio: {message}")
+                except Exception:
+                    pass
+
+    threading.Thread(target=_loop, daemon=True).start()
+    _registrar_undo(f"recordatorio cada {minutos} min «{message}»",
+                    lambda: (_RECUERDOS.pop(clave, None), cancelar.set()))
+    return (f"Listo, señor: te recordaré «{message}» cada {minutos} minutos. "
+            "Di «para los recordatorios» para callarlos.")
+
+
+def stop_reminders():
+    """Cancela TODOS los recordatorios recurrentes activos."""
+    n = len(_RECUERDOS)
+    for ev in list(_RECUERDOS.values()):
+        ev.set()
+    _RECUERDOS.clear()
+    if n:
+        return f"Listo: {n} recordatorio(s) recurrente(s) cancelados."
+    return "No había recordatorios recurrentes activos, señor."
+
+
+def list_reminders():
+    """«Qué recordatorios tengo»: lista los recurrentes activos."""
+    if not _RECUERDOS:
+        return "No hay recordatorios recurrentes activos, señor."
+    partes = []
+    for clave in _RECUERDOS:
+        try:
+            m, msg = clave.split(":", 1)
+            partes.append(f"cada {int(float(m))} min: «{msg}»")
+        except Exception:
+            partes.append(clave)
+    return "Recordatorios activos: " + "; ".join(partes) + "."
+
+
+def clipboard_clear():
+    """Vacía el historial del portapapeles de NEXUS («borra mi historial
+    de copiados»). El portapapeles actual de Windows no se toca."""
+    _guardar_json(CLIP_PATH, [])
+    return "Historial del portapapeles vaciado, señor."
+
+
+def decir(texto):
+    """Lee un texto en voz alta (leer el portapapeles, un mensaje del chat,
+    anunciar algo al usuario)."""
+    texto = str(texto or "").strip()
+    if not texto:
+        return "No hay nada que leer, señor."
+    import tts
+    tts.speak(tts.plano(texto[:800]))
+    return "Leyendo en voz alta, señor."
+
+
+def system_power(action, minutes=0):
+    """Energía del PC: apagar / reiniciar / suspender / bloquear, con retardo
+    opcional en minutos. El apagado/reinicio programado se puede cancelar con
+    «cancela el apagado» (shutdown /a)."""
+    a = (action or "").lower().strip()
+    aliases = {"apagar": "apagar", "shutdown": "apagar", "off": "apagar",
+               "reiniciar": "reiniciar", "restart": "reiniciar", "reboot": "reiniciar",
+               "suspender": "suspender", "dormir": "suspender", "sleep": "suspender",
+               "hibernar": "suspender",
+               "bloquear": "bloquear", "lock": "bloquear", "bloquear pantalla": "bloquear",
+               "cancelar": "cancelar", "cancela el apagado": "cancelar",
+               "cancelar apagado": "cancelar"}
+    a = aliases.get(a, a)
+    try:
+        minutos = max(0, min(24 * 60, int(float(minutes or 0))))
+    except (TypeError, ValueError):
+        minutos = 0
+    if a == "cancelar":
+        subprocess.run(["shutdown", "/a"], capture_output=True)
+        return "Apagado o reinicio programado cancelado, señor."
+    if a not in ("apagar", "reiniciar", "suspender", "bloquear"):
+        return ("Acción de energía desconocida. Usa: apagar, reiniciar, "
+                "suspender o bloquear.")
+    if a == "bloquear":
+        subprocess.run(["rundll32", "user32.dll,LockWorkStation"],
+                       capture_output=True)
+        return "PC bloqueado, señor. ¡Hasta pronto!"
+    if a == "suspender":
+        def _susp():
+            subprocess.run(["rundll32", "powrprof.dll,SetSuspendState", "0,1,0"],
+                           capture_output=True)
+        if minutos:
+            threading.Timer(minutos * 60, _susp).start()
+            return f"Suspenderé el PC en {minutos} minutos, señor."
+        _susp()
+        return "Suspendiendo el PC ahora, señor. ¡Hasta luego!"
+    flag = "/s" if a == "apagar" else "/r"
+    subprocess.run(["shutdown", flag, "/t", str(minutos * 60)],
+                   capture_output=True)
+    _registrar_undo(f"{a} del PC (en {minutos} min)",
+                    lambda: subprocess.run(["shutdown", "/a"],
+                                            capture_output=True))
+    if minutos:
+        return (f"El PC se {a}rá en {minutos} minutos. Di «cancela el apagado» "
+                "para anularlo, señor.")
+    return f"{'Apagando' if a == 'apagar' else 'Reiniciando'} el PC ahora, señor. ¡Hasta pronto!"
 
 
 # ═══════════════════════ Correo: GMail con contraseña de aplicación ═══════════════════════
@@ -1612,34 +2056,95 @@ def list_windows():
     return res[:40]
 
 
-def focus_window(titulo):
-    """Pone al frente la ventana cuyo título contenga «titulo»."""
+def _hwnd_de_titulo(titulo):
+    """HWND de la primera ventana visible cuyo título contenga «titulo».
+    Nunca toca las ventanas de NEXUS (mismo PID) para no autocerrarnos."""
     import ctypes
     from ctypes import wintypes
     u = ctypes.windll.user32
     t = (titulo or "").strip().lower()
     if not t:
-        return "¿Qué ventana, señor?"
-    objetivo = [None]
+        return None, ""
+    mio = os.getpid()
+    objetivo = [None, ""]
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def cb(h, l):
         buf = ctypes.create_unicode_buffer(256)
         if u.IsWindowVisible(h) and u.GetWindowTextW(h, buf, 256) \
                 and t in buf.value.lower():
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value == mio:      # es nuestra: la ignoramos
+                return True
             objetivo[0] = h
+            objetivo[1] = buf.value.strip()
             return False
         return True
 
     u.EnumWindows(cb, 0)
-    if not objetivo[0]:
+    return objetivo[0], objetivo[1]
+
+
+def focus_window(titulo):
+    """Pone al frente la ventana cuyo título contenga «titulo»."""
+    import ctypes
+    u = ctypes.windll.user32
+    h, nombre = _hwnd_de_titulo(titulo)
+    if not h:
         return f"No encontré ninguna ventana con «{titulo}»."
-    h = objetivo[0]
     u.ShowWindow(h, 9)          # SW_RESTORE
     u.SetForegroundWindow(h)
-    buf = ctypes.create_unicode_buffer(256)
-    u.GetWindowTextW(h, buf, 256)
-    return f"Listo, señor: «{buf.value}» está delante."
+    return f"Listo, señor: «{nombre}» está delante."
+
+
+def _accion_ventana(titulo, comando, accion):
+    """Aplica ShowWindow/PostMessage a la ventana encontrada."""
+    import ctypes
+    u = ctypes.windll.user32
+    h, nombre = _hwnd_de_titulo(titulo)
+    if not h:
+        return f"No encontré ninguna ventana con «{titulo}»."
+    if comando == "cerrar":
+        u.PostMessageW(h, 0x0010, 0, 0)      # WM_CLOSE
+        return f"Ventana «{nombre}» cerrada, señor."
+    u.ShowWindow(h, comando)
+    return f"{accion} «{nombre}»."
+
+
+def minimize_window(titulo):
+    """Minimiza una ventana concreta por su título («minimiza Chrome»)."""
+    return _accion_ventana(titulo, 6, "Minimizada")      # SW_MINIMIZE
+
+
+def maximize_window(titulo):
+    """Maximiza una ventana concreta («maximiza VS Code»)."""
+    return _accion_ventana(titulo, 3, "Maximizada")      # SW_MAXIMIZE
+
+
+def restore_window(titulo):
+    """Restaura el tamaño de una ventana («restaura Spotify»)."""
+    return _accion_ventana(titulo, 9, "Restaurada")      # SW_RESTORE
+
+
+def close_window(titulo):
+    """Cierra una ventana concreta («cierra Chrome») con WM_CLOSE."""
+    return _accion_ventana(titulo, "cerrar", "Cerrada")
+
+
+def get_volume():
+    """Volumen actual del sistema en porcentaje (solo con pycaw)."""
+    if not _PYCAW:
+        return "No tengo lectura fina del volumen (instala pycaw)."
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+        devices = AudioUtilities.GetSpeakers()
+        interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        volume = interface.QueryInterface(IAudioEndpointVolume)
+        return round(volume.GetMasterVolumeLevelScalar() * 100)
+    except Exception as exc:
+        return f"No pude leer el volumen: {exc}"
 
 
 def minimize_all():
@@ -1704,12 +2209,156 @@ def list_notes(n=30):
     notas = _leer_json(NOTAS_PATH, [])
     if not isinstance(notas, list):
         return []
-    return list(reversed(notas))[:n]
+    notas = list(reversed(notas))
+    # las ancladas (pin) primero; estable: dentro de cada grupo, la más reciente
+    notas = sorted(notas, key=lambda x: not bool(x.get("pin")))
+    return notas[:n]
 
 
 def search_notes(q):
     q = (q or "").lower()
     return [n for n in list_notes(200) if q in (n.get("texto") or "").lower()]
+
+
+def pin_note(texto):
+    """Ancla / desancla una nota (que quede arriba de la lista):
+    «ancla la nota X», «fija la nota de X», «desanclá»."""
+    t = (texto or "").strip().lower()
+    if not t:
+        return "¿Qué nota anclo, señor?"
+    notas = _leer_json(NOTAS_PATH, [])
+    if not isinstance(notas, list):
+        return "No hay notas todavía."
+    for n in reversed(notas):
+        if isinstance(n, dict) and t in (n.get("texto") or "").lower():
+            nuevo = not bool(n.get("pin"))
+            n["pin"] = nuevo
+            _guardar_json(NOTAS_PATH, notas)
+            return (f"Nota anclada arriba: «{n['texto'][:60]}»."
+                    if nuevo else
+                    f"Nota desanclada: «{n['texto'][:60]}».")
+    return f"No encontré ninguna nota con «{texto}», señor."
+
+
+# ═══════════ MODO NO MOLESTAR (DND): avisos visuales + volumen bajo ════
+_DND_PATH = Path.home() / "nexus_dnd.json"
+_DND = {"on": False, "vol_antes": None}
+
+
+def _cargar_dnd():
+    """Al arrancar, recupera el modo no molestar guardado (para que un
+    reinicio no deje los avisos sonando si estabas en silencio)."""
+    try:
+        d = _leer_json(_DND_PATH, {})
+        _DND["on"] = bool(d.get("on"))
+        v = d.get("vol_antes")
+        _DND["vol_antes"] = int(v) if isinstance(v, (int, float)) else None
+    except Exception:
+        pass
+
+
+_cargar_dnd()
+
+
+def _volumen_scalar():
+    """(lee, escribe) el volumen maestro como scalar 0..1 vía pycaw, o
+    None si no hay pycaw."""
+    if not _PYCAW:
+        return None
+    import comtypes
+    comtypes.CoInitialize()
+    devices = AudioUtilities.GetSpeakers()
+    interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    volume = interface.QueryInterface(IAudioEndpointVolume)
+    return (lambda: volume.GetMasterVolumeLevelScalar(),
+            lambda x: volume.SetMasterVolumeLevelScalar(max(0.0, min(1.0, x)), None))
+
+
+def modo_dnd(on):
+    """«Modo no molestar»: los recordatorios y avisos automáticos dejan
+    de sonar en voz (siguen en pantalla) y el volumen baja al 15%;
+    al salir, se restaura el volumen anterior. Las órdenes explícitas
+    («léeme…», «dime…») SÍ hablan."""
+    on = bool(on)
+    antes = _DND["on"]
+    if on == antes:
+        return ("El modo no molestar ya estaba así, señor."
+                if on else "El modo no molestar ya estaba apagado, señor.")
+    _DND["on"] = on
+    _guardar_json(_DND_PATH, {"on": on, "vol_antes": _DND["vol_antes"]})
+    _registrar_undo(f"modo no molestar {'ON' if on else 'OFF'}",
+                    lambda: modo_dnd(antes))
+    detalle = ""
+    try:
+        vol = _volumen_scalar()
+        if vol:
+            lee, escribe = vol
+            if on:
+                actual = round(lee() * 100)
+                if _DND["vol_antes"] is None:
+                    _DND["vol_antes"] = actual
+                    _guardar_json(_DND_PATH, {"on": on, "vol_antes": actual})
+                escribe(0.15)
+                detalle = f" Volumen bajado del {actual}% al 15%."
+            else:
+                if _DND["vol_antes"] is not None:
+                    escribe(_DND["vol_antes"] / 100.0)
+                    detalle = f" Volumen restaurado al {_DND['vol_antes']}%."
+                    _DND["vol_antes"] = None
+                    _guardar_json(_DND_PATH, {"on": False, "vol_antes": None})
+    except Exception:
+        pass
+    estado.set_aviso("🔕 No molestar: ON (avisos en silencio)" if on
+                     else "🔔 No molestar: OFF")
+    return (("Modo no molestar activado, señor: los recordatorios seguirán "
+             "en pantalla pero en silencio." if on else
+             "Modo no molestar desactivado, señor.") + detalle)
+
+
+def _avisar_suave(texto):
+    """Habla un aviso SOLO si el modo no molestar está OFF."""
+    if _DND["on"]:
+        return
+    try:
+        import tts
+        tts.speak(texto)
+    except Exception:
+        pass
+
+
+# ═══════════ INFO DEL SISTEMA (uptime, disco, batería, CPU, RAM) ════
+def system_info():
+    """«Cómo está mi PC», «espacio en disco», «batería», «cuánto llevo
+    prendido»: estado real del equipo vía psutil."""
+    import datetime as _dt
+    out = {}
+    try:
+        boot = _dt.datetime.fromtimestamp(psutil.boot_time())
+        uso = _dt.datetime.now() - boot
+        d, resto = uso.days, uso.seconds
+        h, resto = divmod(resto, 3600)
+        m = resto // 60
+        out["uptime"] = f"{d}d {h}h {m}m" if d else f"{h}h {m}m"
+    except Exception:
+        out["uptime"] = "?"
+    try:
+        du = psutil.disk_usage("C:\\")
+        out["disco_libre_gb"] = round(du.free / (1024 ** 3), 1)
+        out["disco_total_gb"] = round(du.total / (1024 ** 3), 1)
+    except Exception:
+        out["disco_libre_gb"] = None
+    try:
+        bat = psutil.sensors_battery()
+        out["bateria_pct"] = round(bat.percent) if bat else None
+        out["bateria_cargando"] = bool(bat.is_plugged) if bat else None
+    except Exception:
+        out["bateria_pct"] = None
+    try:
+        out["cpu_pct"] = round(psutil.cpu_percent(interval=0.2), 1)
+        out["ram_pct"] = round(psutil.virtual_memory().percent, 1)
+    except Exception:
+        pass
+    return out
 
 
 # ═══════════ RUTINAS automatizadas (un paso por línea) ══════════════
@@ -1753,6 +2402,25 @@ def borrar_rutina(nombre):
         _guardar_json(RUTINAS_PATH, rutinas)
         return f"Rutina «{nombre}» eliminada."
     return f"No existe la rutina «{nombre}»."
+
+
+def duplicar_rutina(nombre):
+    """Copia una rutina guardada con otro nombre («duplica la rutina
+    trabajo») para editar la copia sin tocar la original."""
+    nombre = (nombre or "").strip().lower()
+    todas = list_routines()
+    if nombre not in todas:
+        return f"No existe la rutina «{nombre}»."
+    rutinas = _leer_json(RUTINAS_PATH, {})
+    base = f"{nombre}_copia"
+    nuevo = base
+    i = 2
+    while nuevo in todas:
+        nuevo = f"{base}{i}"
+        i += 1
+    rutinas[nuevo] = list(todas[nombre])
+    _guardar_json(RUTINAS_PATH, rutinas)
+    return f"Rutina «{nombre}» duplicada como «{nuevo}» ({len(rutinas[nuevo])} pasos)."
 
 
 def _ejecutar_paso(p):
@@ -1959,6 +2627,10 @@ TOOLS_JSON = [
                                                  "description": "Acción sobre la reproducción actual"}},
                        "required": ["accion"]}}},
     {"type": "function", "function": {
+        "name": "dopamine_play",
+        "description": "PON MÚSICA: abre Dopamine (el reproductor de Dante) y le da play a lo que estaba escuchando antes. Úsala SIEMPRE que Dante diga «pon música», «abre la música», «reproduce música», «quiero escuchar música», «escucho música» — NUNCA abras VLC ni uses play_local_music para eso.",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
         "name": "list_music_sessions", "description": "Diagnóstico: todas las sesiones de música (SMTC) que Windows ve ahora: app, título y estado (playing/paused/stopped). Úsalo para comprobar que el reproductor (Dopamine, Spotify, Chrome…) expone su música.",
         "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {
@@ -1973,10 +2645,44 @@ TOOLS_JSON = [
         "name": "minimize_all", "description": "Minimiza todas las ventanas (como Win+M).",
         "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {
+        "name": "minimize_window", "description": "Minimiza SOLO la ventana cuyo título contenga el texto dado («minimiza Chrome», «minimiza la ventana de Spotify»). Nunca minimiza las ventanas de NEXUS.",
+        "parameters": {"type": "object",
+                       "properties": {"titulo": {"type": "string", "description": "Parte del título de la ventana"}},
+                       "required": ["titulo"]}}},
+    {"type": "function", "function": {
+        "name": "maximize_window", "description": "Maximiza la ventana cuyo título contenga el texto dado («maximiza VS Code»).",
+        "parameters": {"type": "object",
+                       "properties": {"titulo": {"type": "string"}},
+                       "required": ["titulo"]}}},
+    {"type": "function", "function": {
+        "name": "close_window", "description": "Cierra la ventana cuyo título contenga el texto dado («cierra Chrome», «cierra Spotify»). Envía WM_CLOSE como si cerraras con la X. Nunca cierra las ventanas de NEXUS.",
+        "parameters": {"type": "object",
+                       "properties": {"titulo": {"type": "string"}},
+                       "required": ["titulo"]}}},
+    {"type": "function", "function": {
+        "name": "get_volume", "description": "A cuánto está el volumen maestro del PC ahora mismo, en porcentaje («qué volumen tengo», «a cuánto está el volumen»).",
+        "parameters": {"type": "object", "properties": {}, "required": []}}},
+    {"type": "function", "function": {
         "name": "modo_foco", "description": "Modo concentración: baja el volumen del sistema y pausa la música (on=true) o lo restaura (on=false).",
         "parameters": {"type": "object",
                        "properties": {"on": {"type": "boolean"}},
                        "required": ["on"]}}},
+    {"type": "function", "function": {
+        "name": "modo_dnd",
+        "description": "Modo No Molestar (on=true/false): los recordatorios y avisos automáticos dejan de sonar en voz (siguen en pantalla). Las órdenes explícitas sí hablan.",
+        "parameters": {"type": "object",
+                       "properties": {"on": {"type": "boolean"}},
+                       "required": ["on"]}}},
+    {"type": "function", "function": {
+        "name": "system_info",
+        "description": "Estado real del PC: tiempo encendido (uptime), espacio libre en disco, batería, CPU y RAM en porcentaje («cómo está mi PC», «espacio en disco», «cuánto llevo prendido», «batería»).",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "pin_note",
+        "description": "Ancla una nota arriba de la lista o la desancla («ancla la nota X», «fija la nota de X», «desanclá»).",
+        "parameters": {"type": "object",
+                       "properties": {"texto": {"type": "string", "description": "Parte del texto de la nota a anclar/desanclar"}},
+                       "required": ["texto"]}}},
     {"type": "function", "function": {
         "name": "add_note", "description": "Anota algo en el diario/notas de Dante con fecha y hora (ej: «anota que…», «qué anoté ayer» → list_notes/search_notes).",
         "parameters": {"type": "object",
@@ -2009,6 +2715,11 @@ TOOLS_JSON = [
                        "required": ["nombre", "texto"]}}},
     {"type": "function", "function": {
         "name": "borrar_rutina", "description": "Borra una rutina guardada.",
+        "parameters": {"type": "object",
+                       "properties": {"nombre": {"type": "string"}},
+                       "required": ["nombre"]}}},
+    {"type": "function", "function": {
+        "name": "duplicar_rutina", "description": "Duplica una rutina existente con otro nombre para editar la copia («duplica la rutina trabajo»).",
         "parameters": {"type": "object",
                        "properties": {"nombre": {"type": "string"}},
                        "required": ["nombre"]}}},
@@ -2081,6 +2792,41 @@ TOOLS_JSON = [
                            "when": {"type": "string", "description": "Fecha y hora: YYYY-MM-DD HH:MM"}},
                        "required": ["message", "when"]}}},
     {"type": "function", "function": {
+        "name": "remind_every",
+        "description": "Recordatorio recurrente: avisa en voz cada N minutos hasta cancelarlo («recuérdame beber agua cada 30 minutos», «cada hora párate a estirar»).",
+        "parameters": {"type": "object",
+                       "properties": {
+                           "minutes": {"type": "number", "description": "Cada cuántos minutos"},
+                           "message": {"type": "string", "description": "Qué recordar"}},
+                       "required": ["minutes", "message"]}}},
+    {"type": "function", "function": {
+        "name": "stop_reminders",
+        "description": "Cancela todos los recordatorios recurrentes activos («para los recordatorios», «ya no me recuerdes eso»).",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "list_reminders",
+        "description": "Lista los recordatorios recurrentes activos («qué recordatorios tengo», «mis recordatorios»).",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "clipboard_clear",
+        "description": "Vacía el historial del portapapeles de NEXUS («borra mi historial de copiados»). No toca el portapapeles actual de Windows.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "decir",
+        "description": "Lee un texto en voz alta (leer el portapapeles, leer un mensaje, anunciar algo al usuario).",
+        "parameters": {"type": "object",
+                       "properties": {
+                           "texto": {"type": "string", "description": "El texto a leer en voz alta"}},
+                       "required": ["texto"]}}},
+    {"type": "function", "function": {
+        "name": "system_power",
+        "description": "Control de energía del PC: apagar, reiniciar, suspender o bloquear (opcionalmente con retardo en minutos; el apagado/reinicio programado se cancela con «cancela el apagado»).",
+        "parameters": {"type": "object",
+                       "properties": {
+                           "action": {"type": "string", "enum": ["apagar", "reiniciar", "suspender", "bloquear"]},
+                           "minutes": {"type": "number", "description": "Retardo opcional en minutos"}},
+                       "required": ["action"]}}},
+    {"type": "function", "function": {
         "name": "set_volume",
         "description": "Sube o baja el volumen del sistema a un porcentaje (0-100).",
         "parameters": {"type": "object",
@@ -2100,7 +2846,7 @@ TOOLS_JSON = [
                        "required": ["name"]}}},
     {"type": "function", "function": {
         "name": "play_local_music",
-        "description": "Reproduce una canción AL AZAR de una carpeta de música local (por defecto la carpeta 'canciones' dentro de Música).",
+        "description": "Reproduce una canción AL AZAR de una carpeta de música LOCAL concreta (por defecto la carpeta 'canciones' dentro de Música). SOLO cuando Dante pida explícitamente esa carpeta o 'una canción de mi disco' — para «pon música» normal usa dopamine_play.",
         "parameters": {"type": "object",
                        "properties": {"folder": {"type": "string",
                                                  "description": "canciones | musica | o una ruta completa"}},
@@ -2275,11 +3021,19 @@ _IMPLEMENTATIONS = {
     "weather_data": lambda a: weather_data(),
     "music_info": lambda a: music_info(),
     "music_control": lambda a: music_control(a.get("accion", "")),
+    "dopamine_play": lambda a: dopamine_play(),
     "list_music_sessions": lambda a: list_music_sessions(),
     "list_windows": lambda a: list_windows(),
     "focus_window": lambda a: focus_window(a.get("titulo", "")),
     "minimize_all": lambda a: minimize_all(),
+    "minimize_window": lambda a: minimize_window(a.get("titulo", "")),
+    "maximize_window": lambda a: maximize_window(a.get("titulo", "")),
+    "close_window": lambda a: close_window(a.get("titulo", "")),
+    "get_volume": lambda a: get_volume(),
     "modo_foco": lambda a: modo_foco(bool(a.get("on", True))),
+    "modo_dnd": lambda a: modo_dnd(bool(a.get("on", True))),
+    "system_info": lambda a: system_info(),
+    "pin_note": lambda a: pin_note(a.get("texto", "")),
     "add_note": lambda a: add_note(a.get("texto", "")),
     "list_notes": lambda a: list_notes(int(a.get("n", 30) or 30)),
     "search_notes": lambda a: search_notes(a.get("q", "")),
@@ -2287,6 +3041,7 @@ _IMPLEMENTATIONS = {
     "run_routine": lambda a: run_routine(a.get("nombre", ""), bool(a.get("dry", False))),
     "guardar_rutina": lambda a: guardar_rutina(a.get("nombre", ""), a.get("texto", "")),
     "borrar_rutina": lambda a: borrar_rutina(a.get("nombre", "")),
+    "duplicar_rutina": lambda a: duplicar_rutina(a.get("nombre", "")),
     "get_clipboard": lambda a: get_clipboard(),
     "clipboard_history": lambda a: clipboard_history(int(a.get("n", 20) or 20)),
     "set_clipboard": lambda a: set_clipboard(a.get("texto", "")),
@@ -2301,6 +3056,10 @@ _IMPLEMENTATIONS = {
     "organize_desktop": lambda a: organize_desktop(),
     "set_reminder": lambda a: set_reminder(a.get("message", ""), a.get("when", "")),
     "set_volume": lambda a: set_volume(a.get("percent", 50)),
+    "decir": lambda a: decir(a.get("texto", "")),
+    "remind_every": lambda a: remind_every(a.get("minutes", 30), a.get("message", "")),
+    "stop_reminders": lambda a: stop_reminders(),
+    "system_power": lambda a: system_power(a.get("action", ""), a.get("minutes", 0)),
     "create_note": lambda a: create_note(a.get("text", "")),
     "open_folder": lambda a: open_folder(a.get("name", "")),
     "play_local_music": lambda a: play_local_music(a.get("folder", "canciones")),
@@ -2340,6 +3099,8 @@ _IMPLEMENTATIONS = {
     "github_push": lambda a: github_push(a.get("folder", ""),
                                          a.get("repo", ""),
                                          a.get("message", "")),
+    "list_reminders": lambda a: list_reminders(),
+    "clipboard_clear": lambda a: clipboard_clear(),
 }
 
 
@@ -2351,6 +3112,7 @@ def execute(name, args):
     if funcion is None:
         return f"Herramienta desconocida: {name}"
     try:
+        record_stat("tool_" + name)   # estadística: herramienta más usada
         r = funcion(args or {})
         if isinstance(r, str):
             return r

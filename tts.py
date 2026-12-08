@@ -29,6 +29,33 @@ except Exception:
 # ── Fish Audio: la voz española que Dante eligió ────────────────────
 _FISH_URL = "https://api.fish.audio/v1/tts"
 
+# emociones de NEXUS → etiquetas que el modelo Fish entiende en el texto
+# (paralinguísticas: el modelo las convierte en tono/emoción real).
+EMOCIONES_FISH = {
+    "feliz": "<|happy|>",
+    "emocionado": "<|excited|>",
+    "celebrar": "<|excited|>",
+    "triste": "<|sad|>",
+    "enojado": "<|angry|>",
+    "sorprendido": "<|surprised|>",
+    "gracioso": "<|laughter|>",
+    "dormido": "<|sleepy|>",
+    "pensativo": "",
+    "neutral": "",
+}
+_RISA = re.compile(r"\((?:jaja+|jeje+|ajá+|xd+)\)", re.IGNORECASE)
+
+
+def con_emocion_fish(texto, emocion=""):
+    """Prepara el texto para Fish Audio: la emoción como etiqueta al
+    inicio y las risas escritas «(jaja)» convertidas en <|laughter|>
+    para que la voz se ría de verdad."""
+    t = _RISA.sub(" <|laughter|> ", texto or "")
+    tag = EMOCIONES_FISH.get((emocion or "").strip().lower(), "")
+    if tag:
+        t = f"{tag} {t}"
+    return t.strip()
+
 
 def _fish_lista():
     """¿Fish Audio está configurado? (API key + voz puestas en config)"""
@@ -120,7 +147,9 @@ def segmentar(texto):
 
 def _hablable(texto):
     """Quita el markdown que el LLM suelta a veces (*negrita*, viñetas…):
-    la voz NO debe decir 'asterisco'."""
+    la voz NO debe decir 'asterisco'. Tampoco dice la etiqueta de emoción
+    («[emocion: triste]») ni acotaciones de teatro («(suspira)»,
+    «(se ríe)») que el LLM mezcla: la voz solo dice lo que NEXUS dice."""
     t = texto or ""
     t = re.sub(r"```.*?```", " ", t, flags=re.S)      # bloques de código
     t = re.sub(r"`([^`]*)`", r"\1", t)                # código inline
@@ -128,6 +157,24 @@ def _hablable(texto):
     t = re.sub(r"(?m)^\s*[-•]\s+", "", t)              # viñetas
     t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)            # encabezados
     t = re.sub(r"(?m)^\s*\d+\.\s+", r"", t)            # "1. " al inicio de línea
+    t = re.sub(r"<\|[^|]*\|>", " ", t)                # etiquetas Fish (<|happy|>…)
+    t = re.sub(r"\[[^\]\n]{0,40}\]", " ", t)           # corchetes cortos: [emocion: triste], [risas]
+    # paréntesis cortos = acotaciones ((suspira), (se ríe)…), PERO las
+    # risas (jaja) se quedan: con_emocion_fish las vuelve <|laughter|>
+    def _sin_acotacion(m):
+        return m.group(0) if _RISA.match(m.group(0)) else " "
+    t = re.sub(r"\([^)\n]{0,60}\)", _sin_acotacion, t)
+    # «emocion: triste» suelto (sin corchetes) en su propia línea
+    t = re.sub(r"(?im)^\s*(?:emocion|emoci[oó]n)\s*[:=]\s*[a-záéíóúñ]+\s*$", " ", t)
+    # la emoción como palabra suelta al inicio: «triste, suspira, texto»
+    t = re.sub(r"^\s*(?:neutral|feliz|emocionado|triste|enojado|sorprendido|"
+               r"gracioso|pensativo|celebrar|dormido)\s*[,;:–—-]\s*",
+               "", t, flags=re.IGNORECASE)
+    # acotación inicial sin paréntesis: «suspira, …» / «suspira. …»
+    t = re.sub(r"^\s*(?:suspira|suspiro|suspirando|se\s+r[ií]e|r[ií]e|"
+               r"riendo|risas?|exhala|bosteza|bostezo|aplaude|aplauso)"
+               r"\s*[,;:.\-–—]*\s*",
+               "", t, flags=re.IGNORECASE)
     return re.sub(r"[ \t]+", " ", t).strip()
 
 
@@ -148,12 +195,14 @@ def _voces_para(voz=None):
     return {"es": voz or _ES_VOICE, "en": voz or _EN_VOICE}
 
 
-def speak(texto, voz=None):
+def speak(texto, voz=None, emocion=""):
     """Pronuncia el texto y marca el estado 'hablando' si hay GUI.
 
     Orden de voces: Fish Audio (si pusiste la API key) → edge-tts →
     voz de Windows. Nunca queda mudo por gustos.
     voz: opcional — prueba una voz edge-tts específica (menú --voces).
+    emocion: opcional — con Fish Audio se traduce a su etiqueta de
+    emoción (<|happy|>, <|sad|>…) para que la voz suene emocionada.
     """
     try:
         from estado import set_hablando, set_esperando
@@ -168,11 +217,17 @@ def speak(texto, voz=None):
         hecho = False
         if _fish_lista() and not voz:      # la voz Fish manda si está puesta
             try:
-                _hablar_fish(plano(limpio))
+                _hablar_fish(con_emocion_fish(plano(limpio), emocion))
                 hecho = True
             except Exception as exc:
                 print(f"[Fish Audio falló: {type(exc).__name__}: {exc}] "
-                      f"→ sigo con edge-tts]")
+                      f"→ reintento sin etiqueta de emoción]")
+                try:
+                    _hablar_fish(plano(limpio))
+                    hecho = True
+                except Exception as exc2:
+                    print(f"[Fish también falló sin emoción: "
+                          f"{type(exc2).__name__}: {exc2}] → edge-tts]")
         if not hecho:
             if _EDGE:
                 _hablar_edge(limpio, voz)

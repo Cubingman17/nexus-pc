@@ -161,9 +161,14 @@ def pipeline(novedades=None):
             respuesta, history = llm.respond(texto, history)
         except Exception as exc:
             print(f"❌  Error del cerebro: {exc}")
-            tts.speak("Tuve un problema con mi cerebro, señor. Revisa la consola.")
+            estado.set_emocion("triste", 4.0)
+            tts.speak("Tuve un problema con mi cerebro, señor. Revisa la consola.",
+                      emocion="triste")
             continue
 
+        emocion, respuesta = llm.extraer_emocion(respuesta)
+        if emocion and emocion != "neutral":
+            estado.set_emocion(emocion)
         print(f"✦  Nexus: {respuesta}")
         limpio = tts.plano(respuesta)          # sin marcas <en> en la pantalla
         estado.set_texto("jarvis", limpio)
@@ -173,7 +178,7 @@ def pipeline(novedades=None):
             panel.chat("nexus", limpio)
         except Exception:
             pass
-        tts.speak(respuesta)                  # la voz sí usa las marcas
+        tts.speak(respuesta, emocion=emocion)  # la voz sí usa las marcas
         estado.set_modo("esperando")
 
 

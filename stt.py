@@ -80,6 +80,8 @@ def transcribe(audio_int16):
 
     beam_size=1 y sin condicionar al texto previo: en CPU es ~3 veces
     más rápido y para órdenes cortas el español sale igual de bueno."""
+    if audio_int16 is None or len(audio_int16) < 1600:
+        return ""               # <0.1 s: el encoder ONNX revienta con 0 muestras
     model = _get_model()
     audio_f32 = audio_int16.astype(np.float32) / 32768.0
     # vad_filter=False: el VAD silero se carga desde la caché HF y en el .exe

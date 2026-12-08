@@ -197,6 +197,8 @@ def _tiny_texto(buffer):
     """Transcribe la ventana de audio (whisper tiny) y normaliza.
     Con language fija y VAD: no gasta CPU en detección de idioma ni en
     tramos de puro ruido."""
+    if buffer is None or len(buffer) < 1600:   # <0.1 s: el ONNX revienta
+        return ""
     audio_f32 = buffer.astype(np.float32) / 32768.0
     # vad_filter=False: el VAD silero no está en el bundle del .exe (NO_SUCHFILE);
     # la ventana de wake ya viene filtrada por umbral de energía.
@@ -236,7 +238,10 @@ def _jarvis_score(model, chunk):
 
     En 0.6+ predict() DEVUELVE el dict de scores (el atributo
     prediction_dict de versiones viejas ya no existe).
-    """
+    Chunk vacío/corto → 0: el ONNX revienta con InvalidArgument si le
+    pasas 0 muestras."""
+    if chunk is None or len(chunk) < 512:
+        return 0.0
     scores = model.predict(chunk) or {}
     return max(
         (float(v) for k, v in scores.items() if "jarvis" in str(k).lower()),
@@ -342,6 +347,8 @@ def wait_for_wake():
         # 3) TODO el procesamiento blindado: una excepción aquí YA NO
         #    puede matar el hilo (mataba a NEXUS después de la 1ª orden)
         try:
+            if chunk is None or len(chunk) == 0:
+                continue          # chunk vacío del stream: no procesar
             rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             if amb == 0.0:
                 amb = rms          # sembrar el ambiente con el 1er chunk

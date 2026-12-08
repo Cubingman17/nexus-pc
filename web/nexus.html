@@ -44,15 +44,18 @@ input{font-family:inherit;outline:none}
   position:fixed;inset:0;width:100%;height:100%;   /* la ventana YA es el
     tamaño real de la pastilla (Python la crea con 252×56×notch_s) */
   background:var(--notch);
-  border-radius:0 0 9.6% 9.6% / 0 0 53% 53%;
-  box-shadow:0 7px 24px rgba(0,0,0,.6),0 0 0 1px rgba(var(--acento-rgb),.10),
+  border-radius:0 0 6% 6% / 0 0 36% 36%;
+  /* SIN sombra exterior: el box-shadow se dibuja fuera de la pastilla y
+     dentro de la región de la ventana → en las esquinas se ve una cuña
+     NEGRA (sombra negra sobre lo que haya detrás). Solo aro + brillo inset. */
+  box-shadow:0 0 0 1px rgba(var(--acento-rgb),.10),
               inset 0 -1px 0 rgba(255,255,255,.03);
   display:flex;align-items:center;justify-content:center;gap:14px;
   transition:box-shadow .3s;
   cursor:pointer;z-index:10;
 }
-#notch:hover{box-shadow:0 9px 28px rgba(0,0,0,.7),
-  0 0 0 1px rgba(var(--acento-rgb),.30),0 0 18px rgba(var(--acento-rgb),.16)}
+#notch:hover{box-shadow:0 0 0 1px rgba(var(--acento-rgb),.30),
+  0 0 18px rgba(var(--acento-rgb),.16)}
 /* el engranaje de AJUSTES: acceso rápido (clic = panel en Ajustes) */
 #notch .btn-adj{position:absolute;right:8px;top:50%;transform:translateY(-50%);
   width:22px;height:22px;border-radius:8px;display:flex;align-items:center;
@@ -63,10 +66,10 @@ input{font-family:inherit;outline:none}
 #notch .btn-adj:hover svg{transform:rotate(120deg)}
 /* MODO BARRA (integrado en la barra de tareas): píldora compacta,
    redonda (flota sobre la franja de la barra), sin airre de notch */
-body.barra #notch{border-radius:9.6% / 53%;
-  box-shadow:0 4px 14px rgba(0,0,0,.45),0 0 0 1px rgba(var(--acento-rgb),.12)}
-body.barra #notch:hover{box-shadow:0 6px 18px rgba(0,0,0,.55),
-  0 0 0 1px rgba(var(--acento-rgb),.30),0 0 16px rgba(var(--acento-rgb),.18)}
+body.barra #notch{border-radius:6% / 36%;
+  box-shadow:0 0 0 1px rgba(var(--acento-rgb),.12)}
+body.barra #notch:hover{box-shadow:0 0 0 1px rgba(var(--acento-rgb),.30),
+  0 0 16px rgba(var(--acento-rgb),.18)}
 #notch .mascota{flex:0 0 auto;display:flex}
 /* la mascota ocupa el alto de la pastilla (proporcionada al dock):
    sin aire arriba ni abajo */
@@ -126,32 +129,50 @@ body.barra #notch:hover{box-shadow:0 6px 18px rgba(0,0,0,.55),
 .s-zz{font:600 11px 'Segoe UI';color:var(--sub);letter-spacing:2px}
 
 /* ══════ sección MÚSICA: disco girando + controles al hover ══════ */
-.mus-zona{flex:1;display:flex;align-items:center;gap:28px;min-height:0;
-  padding:10px 26px}
-.disco{position:relative;flex:0 0 auto;width:210px;height:210px;
-  border-radius:50%;
-  background:radial-gradient(circle at 50% 50%,#1a2436 0 18%,#0b0f18 19% 21%,
-    repeating-radial-gradient(circle at 50% 50%,#141a28 0 2px,#0b0f18 2px 4px) 22% 100%);
-  box-shadow:0 18px 44px rgba(0,0,0,.55),inset 0 0 0 1px rgba(var(--acento-rgb),.15);
-  display:flex;align-items:center;justify-content:center;overflow:hidden}
-.disco img{position:absolute;inset:0;width:100%;height:100%;
-  object-fit:cover;border-radius:50%}
-.disco.playing{animation:girar 5s linear infinite}
+.mus-zona{flex:1;display:flex;align-items:center;gap:26px;min-height:0;
+  padding:10px 26px;overflow:visible}
+/* ── estuche de CD: la portada (cuadrada) con el vinilo asomando ── */
+.mus-estuche{position:relative;flex:0 0 auto;width:196px;height:196px;
+  margin-right:100px;z-index:1}
+.mus-vinilo{position:absolute;top:50%;left:100%;
+  width:184px;height:184px;margin:-92px 0 0 -92px;border-radius:50%;z-index:1;
+  background:
+    radial-gradient(circle,#05070d 0 3.5%,transparent 4%),
+    radial-gradient(circle,var(--acento) 0 16%,transparent 16.5%),
+    conic-gradient(from 20deg,rgba(255,255,255,.10) 0deg,transparent 70deg,
+      rgba(255,255,255,.05) 190deg,transparent 250deg,
+      rgba(255,255,255,.08) 300deg,transparent 340deg),
+    repeating-radial-gradient(circle,#0b0b10 0 1.5px,#232329 1.5px 3px);
+  box-shadow:0 10px 26px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.05)}
+.mus-estuche.suena .mus-vinilo{animation:girar 4.5s linear infinite}
 @keyframes girar{to{transform:rotate(360deg)}}
-.disco-centro{position:relative;width:26%;height:26%;border-radius:50%;
-  background:radial-gradient(circle at 40% 35%,#2a3648,#0b0f18 70%);
-  box-shadow:0 0 0 3px rgba(0,0,0,.55),0 0 14px rgba(var(--acento-rgb),.35)}
-.mus-controles{position:absolute;inset:0;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;gap:10px;
-  background:rgba(5,8,15,.62);opacity:0;transition:opacity .18s;backdrop-filter:blur(2px)}
-.mus-zona:hover .mus-controles, .disco:hover .mus-controles{opacity:1}
+.mus-nota{position:absolute;inset:0;z-index:2;display:flex;align-items:center;
+  justify-content:center;font-size:58px;border-radius:10px;
+  background:linear-gradient(135deg,#101a2e,#0a0f1c 60%);
+  box-shadow:0 14px 34px rgba(0,0,0,.55),0 0 0 1px rgba(var(--acento-rgb),.25)}
+.mus-estuche img{position:absolute;inset:0;z-index:3;width:100%;height:100%;
+  object-fit:cover;border-radius:10px;display:none;
+  box-shadow:0 14px 34px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.10),
+             0 0 0 4px rgba(0,0,0,.22)}
+.mus-estuche.con-portada img{display:block}
+.mus-estuche.con-portada .mus-nota{display:none}
+.mus-estuche::after{content:'';position:absolute;inset:0;z-index:4;
+  border-radius:10px;pointer-events:none;   /* brillo de cajita */
+  background:linear-gradient(115deg,rgba(255,255,255,.15) 0%,
+    transparent 32%,transparent 72%,rgba(255,255,255,.05) 100%)}
+.mus-col{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.mus-controles{display:flex;align-items:center;gap:10px}
 .mus-controles button{width:40px;height:40px;border-radius:50%;
   background:rgba(var(--acento-rgb),.16);border:1px solid rgba(var(--acento-rgb),.45);
   color:var(--texto);font-size:15px;display:flex;align-items:center;justify-content:center;
   transition:all .15s}
 .mus-controles button:hover{background:rgba(var(--acento-rgb),.4);transform:scale(1.1)}
 .mus-controles button.grande{width:54px;height:54px;font-size:20px;
-  background:var(--acento);color:#04121f;border:none;font-weight:800}
+  background:transparent;color:var(--acento);
+  border:1.5px solid var(--acento);font-weight:800}
+/* dos estados claros: pausado = contorno; sonando = relleno + brillo */
+.mus-controles button.grande.activo{background:var(--acento);color:#04121f;
+  border-color:var(--acento);box-shadow:0 0 20px rgba(var(--acento-rgb),.55)}
 .mus-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .mus-titulo{font-size:22px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mus-artista{font-size:14px;color:var(--cielo);font-weight:600;
@@ -176,6 +197,7 @@ body.barra #notch:hover{box-shadow:0 6px 18px rgba(0,0,0,.55),
 /* ══════════════ notas y rutinas ══════════════ */
 .nota-item .ts{font:600 9px Consolas,monospace;color:var(--sub);
   display:block;margin-bottom:2px}
+.nota-item.pin{border-color:var(--acento);background:rgba(var(--acento-rgb),.07)}
 .rutina-card{background:var(--chip);border:1px solid var(--borde);
   border-radius:12px;padding:10px 12px;margin-bottom:8px}
 .rutina-card .rc-nombre{font-weight:800;font-size:13px;color:var(--texto);
@@ -223,8 +245,51 @@ textarea#inp-rut-pasos:focus{border-color:var(--acento)}
 #notch.think .ojo, .m-grande.think .ojo{transform:translateY(-2.5px) scaleY(.92)}
 #notch.speak .ojo, .m-grande.speak .ojo{animation:pulsoOjo .5s infinite alternate}
 @keyframes pulsoOjo{from{transform:scale(1)}to{transform:scale(1.14)}}
-.sonrisa{opacity:0;transition:opacity .18s}
+.sonrisa{opacity:0;transition:opacity .18s;transform-box:fill-box;transform-origin:center}
 #notch.happy .sonrisa, .m-grande.happy .sonrisa{opacity:1}
+
+/* ═══ EMOCIONES de NEXUS (estado.emocion): la mascota reacciona con
+   carita + animación; los colores son var(--acento)/--cielo/--ojos-c,
+   así que CADA skin (look elegido) pinta sus propias emociones ═══ */
+@keyframes emoSaltar{0%,100%{transform:translateY(0)}30%{transform:translateY(-14%)}55%{transform:translateY(0)}75%{transform:translateY(-6%)}}
+@keyframes emoGiro{0%{transform:rotate(0) scale(1)}25%{transform:rotate(-9deg) scale(1.08)}50%{transform:rotate(8deg)}75%{transform:rotate(-5deg) scale(1.05)}100%{transform:rotate(0) scale(1)}}
+@keyframes emoTemblar{0%,100%{transform:translateX(0)}20%{transform:translateX(-6%)}40%{transform:translateX(6%)}60%{transform:translateX(-4%)}80%{transform:translateX(4%)}}
+@keyframes emoPop{0%{transform:scale(1)}40%{transform:scale(1.28)}100%{transform:scale(1)}}
+@keyframes emoCaer{0%{transform:translateY(0) scaleY(1)}100%{transform:translateY(6%) scaleY(.94)}}
+@keyframes emoGuino{0%,100%{transform:rotate(0)}50%{transform:rotate(10deg)}}
+@keyframes emoRespirar{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+/* la clase va en <body> (el notch se repinta con className a cada sondeo) */
+body.emo-feliz .mascota svg, body.emo-feliz .m-grande svg{animation:emoSaltar .7s var(--ease) 2;filter:drop-shadow(0 0 10px var(--acento))}
+body.emo-feliz .ojo{transform:scaleY(.55) rotate(10deg)}
+body.emo-feliz .ojo.d{transform:scaleY(.55) rotate(-10deg)}
+body.emo-feliz .sonrisa{opacity:1}
+body.emo-emocionado .mascota svg, body.emo-emocionado .m-grande svg{animation:emoGiro .8s var(--ease) 2;filter:drop-shadow(0 0 14px var(--cielo))}
+body.emo-emocionado .ojo{transform:scale(1.3)}
+body.emo-emocionado .sonrisa{opacity:1;transform:scale(1.35)}
+body.emo-celebrar .mascota svg, body.emo-celebrar .m-grande svg{animation:emoSaltar .55s var(--ease) 3;filter:drop-shadow(0 0 16px var(--acento))}
+body.emo-celebrar .ojo{transform:scaleY(.5) rotate(12deg)}
+body.emo-celebrar .ojo.d{transform:scaleY(.5) rotate(-12deg)}
+body.emo-celebrar .sonrisa{opacity:1;transform:scale(1.4)}
+body.emo-triste .mascota svg, body.emo-triste .m-grande svg{animation:emoCaer 1.2s var(--ease) forwards}
+body.emo-triste .ojo{transform:translateY(2.5px) scaleY(.75)}
+body.emo-triste .sonrisa{opacity:1;transform:scaleY(-1) translateY(-7px)}  /* boca triste */
+body.emo-enojado .mascota svg, body.emo-enojado .m-grande svg{animation:emoTemblar .4s linear 2}
+body.emo-enojado .ojo{transform:scaleY(.8) rotate(16deg)}
+body.emo-enojado .ojo.d{transform:scaleY(.8) rotate(-16deg)}
+body.emo-enojado .sonrisa{opacity:0}
+body.emo-sorprendido .mascota svg, body.emo-sorprendido .m-grande svg{animation:emoPop .5s var(--ease) 2;filter:drop-shadow(0 0 12px var(--cielo))}
+body.emo-sorprendido .ojo{transform:scale(1.4)}
+body.emo-sorprendido .sonrisa{opacity:1;transform:scale(1.4)}
+body.emo-gracioso .mascota svg, body.emo-gracioso .m-grande svg{animation:emoGuino .35s ease-in-out 3}
+body.emo-gracioso .ojo.i{transform:scaleY(.12)}     /* guiño */
+body.emo-gracioso .ojo.d{transform:scale(1.1)}
+body.emo-gracioso .sonrisa{opacity:1;transform:rotate(-6deg) scale(1.2)}
+body.emo-pensativo .mascota svg, body.emo-pensativo .m-grande svg{animation:emoRespirar 1.6s ease-in-out infinite}
+body.emo-pensativo .ojo{transform:translateY(-2.5px) scaleY(.9)}
+body.emo-pensativo .sonrisa{opacity:.6;transform:scaleY(.6)}
+body.emo-dormido .mascota svg, body.emo-dormido .m-grande svg{animation:emoCaer 2s var(--ease) forwards}
+body.emo-dormido .ojo{transform:scaleY(.13) scaleX(1.45)}
+body.emo-dormido .sonrisa{opacity:0}
 
 /* la posición fija horizontal (hpos izquierda/centro/derecha) la aplica
    Python al ubicar las VENTANAS (_x_window) — aquí dentro todo es 100% */
@@ -420,7 +485,14 @@ nav button .em{font-size:15px}
 .rc-fabrica{font-size:10.5px;color:var(--sub);border:1px solid var(--borde);
   border-radius:9px;padding:4px 8px;opacity:.75}
 .burb{max-width:78%;padding:9px 13px;border-radius:13px;font-size:12.5px;
-  line-height:1.45;white-space:pre-wrap;animation:aparecer .22s var(--ease)}
+  line-height:1.45;white-space:pre-wrap;animation:aparecer .22s var(--ease);
+  cursor:copy;position:relative}
+.burb.nx{padding-right:30px}
+.burb-leer{position:absolute;top:4px;right:4px;width:20px;height:20px;
+  border-radius:7px;background:rgba(13,21,38,.85);border:1px solid var(--borde);
+  color:var(--sub);font-size:10px;display:flex;align-items:center;
+  justify-content:center;cursor:pointer;padding:0}
+.burb-leer:hover{color:var(--texto);border-color:var(--borde-hi)}
 .burb.tu{align-self:flex-end;background:#12275c;
   border:1px solid rgba(96,165,250,.4);border-bottom-right-radius:4px}
 .burb.nx{align-self:flex-start;background:var(--card);
@@ -453,6 +525,13 @@ nav button .em{font-size:15px}
    (la pestaña se veía «bugueada» y la primera tarjeta era inalcanzable) */
 .ajustes > :first-child{margin-top:auto}
 .ajustes > :last-child{margin-bottom:auto}
+.stats-barras{display:flex;gap:6px;align-items:flex-end;height:64px;margin-top:6px}
+.sbarra{flex:1;display:flex;flex-direction:column;align-items:center;
+  justify-content:flex-end;gap:3px;height:100%}
+.sbarra i{display:block;width:100%;max-width:26px;border-radius:5px 5px 2px 2px;
+  background:linear-gradient(180deg,var(--cielo),var(--acento))}
+.sbarra span{font:600 9px Consolas,monospace;color:var(--sub)}
+.stats-top{margin-top:8px;font-size:11.5px;color:var(--texto)}
 .ajustes::-webkit-scrollbar{width:5px}
 .ajustes::-webkit-scrollbar-thumb{background:#2d4f7d;border-radius:4px}
 .aj-h{font-size:11px;font-weight:700;color:var(--sub);letter-spacing:.06em;
@@ -703,6 +782,21 @@ body:not(.solo-panel) #panel{display:none}
             <div class="pie" id="briefing-linea" style="flex-basis:100%;
                  text-align:left;margin-top:2px"></div>
           </div>
+          <div class="card" id="card-recordatorios" style="padding:10px 18px;
+               display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span class="em" style="font-size:20px">⏰</span>
+            <div id="lista-recordatorios" style="display:flex;gap:6px;flex-wrap:wrap;
+                 align-items:center"></div>
+            <span class="pie" id="uso-hoy" style="margin-left:auto"></span>
+          </div>
+          <div class="card" id="card-sistema" style="padding:10px 18px;
+               display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span class="em" style="font-size:20px">💻</span>
+            <span id="sys-info" class="pie"></span>
+            <span class="pie" id="racha-hoy"></span>
+            <button class="chip-cosm" id="btn-dnd"
+                    title="Modo No Molestar: los avisos automáticos no suenan en voz (siguen en pantalla)">🔕 No molestar</button>
+          </div>
           <div class="card" style="flex:1;padding:16px 18px;overflow-y:auto">
             <h3 style="font-size:11px;color:var(--sub);letter-spacing:.06em;
                margin-bottom:8px">CONVERSACIÓN RECIENTE</h3>
@@ -715,10 +809,19 @@ body:not(.solo-panel) #panel{display:none}
         <div class="seccion" id="sec-chat">
           <div class="chat-bar">
             <select id="sel-chat" title="Sesiones de chat"></select>
+            <input id="inp-chat-buscar" placeholder="Buscar en chats…"
+                   maxlength="100" title="Busca texto en TODAS las sesiones de chat"
+                   style="flex:1;min-width:90px;background:var(--chip);
+                          border:1px solid var(--borde);border-radius:10px;
+                          color:var(--texto);padding:7px 10px;outline:none">
+            <button class="ib cb" id="btn-chat-exportar" title="Exportar este chat a .md">⬇</button>
             <button class="ib cb" id="btn-chat-nuevo" title="Nuevo chat">＋</button>
             <button class="ib cb" id="btn-chat-renombrar" title="Renombrar este chat">✎</button>
             <button class="ib cb danger" id="btn-chat-borrar" title="Borrar este chat (dos clics)">✕</button>
           </div>
+          <div id="chat-resultados" style="display:none;max-height:180px;
+               overflow-y:auto;background:var(--card);border:1px solid var(--borde);
+               border-radius:10px;padding:6px;margin-top:6px"></div>
           <div id="chat-lista"></div>
           <div class="fila-campo" style="margin:10px 0 0">
             <input id="inp-chat" placeholder="Escribe con NEXUS…"
@@ -776,25 +879,31 @@ body:not(.solo-panel) #panel{display:none}
 
         <div class="seccion" id="sec-musica">
           <div class="mus-zona" id="mus-zona">
-            <div class="disco" id="mus-disco" title="Pon el mouse encima para los controles">
+            <div class="mus-estuche" id="mus-estuche">
+              <div class="mus-vinilo" id="mus-vinilo"></div>
+              <div class="mus-nota">🎵</div>
               <img id="mus-portada" alt="" draggable="false">
-              <div class="disco-centro"></div>
+            </div>
+            <div class="mus-col">
+              <div class="mus-info">
+                <div class="mus-titulo" id="mus-titulo">Nada sonando</div>
+                <div class="mus-artista" id="mus-artista"></div>
+                <div class="mus-album" id="mus-album"></div>
+                <div class="mus-barra"><div class="mus-lleno" id="mus-lleno"></div></div>
+                <div class="mus-tiempos"><span id="mus-pos">0:00</span><span id="mus-dur">0:00</span></div>
+                <div class="pie" id="mus-app"></div>
+              </div>
               <div class="mus-controles">
                 <button id="mus-prev" title="Anterior">⏮</button>
                 <button id="mus-play" class="grande" title="Play / Pausa">⏸</button>
                 <button id="mus-next" title="Siguiente">⏭</button>
               </div>
-            </div>
-            <div class="mus-info">
-              <div class="mus-titulo" id="mus-titulo">Nada sonando</div>
-              <div class="mus-artista" id="mus-artista"></div>
-              <div class="mus-album" id="mus-album"></div>
-              <div class="mus-barra"><div class="mus-lleno" id="mus-lleno"></div></div>
-              <div class="mus-tiempos"><span id="mus-pos">0:00</span><span id="mus-dur">0:00</span></div>
-              <div class="pie" id="mus-app"></div>
+              <button class="chip-cosm" id="mus-dopamine" style="align-self:flex-start"
+                      title="Abre Dopamine y le da play a lo que escuchabas antes">
+                ▶ Abrir Dopamine</button>
               <div class="pie">Se controla lo que suena en Dopamine, Spotify,
-                Chrome… Di «salta la canción», «pausa» o «qué suena» y NEXUS
-                lo hace.</div>
+                Chrome… Di «pon música», «salta la canción», «pausa» o «qué
+                suena» y NEXUS lo hace.</div>
             </div>
           </div>
         </div>
@@ -840,6 +949,8 @@ body:not(.solo-panel) #panel{display:none}
                    maxlength="100">
             <button class="chip-cosm" id="btn-clip-refrescar"
                     title="Volver a leer el portapapeles">↻ Leer ahora</button>
+            <button class="chip-cosm" id="btn-clip-limpiar"
+                    title="Vaciar el historial de NEXUS (dos clics)">🗑</button>
           </div>
           <div class="items" id="lista-clip" style="flex:1;overflow-y:auto"></div>
           <div class="pie">NEXUS vigila el portapapeles solo (máx 20 entradas).
@@ -848,6 +959,11 @@ body:not(.solo-panel) #panel{display:none}
 
         <div class="seccion" id="sec-ajustes">
           <div class="ajustes">
+
+            <div class="card" style="padding:16px 18px">
+              <h3 class="aj-h">Tu semana con NEXUS</h3>
+              <div id="stats-semana"><div class="pie">Cargando…</div></div>
+            </div>
 
             <div class="card" style="padding:16px 18px">
               <h3 class="aj-h">Mascota y apariencia</h3>
@@ -1018,11 +1134,9 @@ body:not(.solo-panel) #panel{display:none}
               <h3 class="aj-h">Pantalla</h3>
               <p class="aj-sub">¿En cuál monitor vive NEXUS?</p>
               <div class="opciones-pos" id="mon-marcas"></div>
-              <h3 class="aj-h" style="margin-top:14px">Tamaño del panel</h3>
-              <p class="aj-sub">Más ancho = más espacio para extenderte a los
-                lados. Se aplica al reiniciar NEXUS (cambiar el tamaño en
-                caliente rompería la transparencia).</p>
-              <div class="opciones-pos" id="tam-marcas"></div>
+              <p class="aj-sub" style="margin-top:10px">El tamaño ya no se toca
+                aparte: el panel se adapta solo al de la pastilla del notch
+                (deslizador «tamaño» de la mascota, arriba a la izquierda).</p>
             </div>
 
             <div class="card" style="padding:16px 18px">
@@ -1127,8 +1241,14 @@ body:not(.solo-panel) #panel{display:none}
 <script>
 window.NEXUS_VER = 20;   // marcador de versión (debug de caché)
 /* errores de la página → log de Python (para depurar desde fuera) */
+window.__errs = [];
 window.addEventListener('error', ev => {
-  try { pywebview.api.log_js((ev.message || 'error') + ' @ ' + (ev.filename || '') + ':' + (ev.lineno || 0)); } catch (_) {}
+  const m = (ev.message || 'error') + ' @ ' + (ev.filename || '') + ':' + (ev.lineno || 0);
+  window.__errs.push(m);
+  try { pywebview.api.log_js(m); } catch (_) {}
+});
+window.addEventListener('pywebviewready', () => {
+  try { (window.__errs || []).forEach(m => pywebview.api.log_js('temprano: ' + m)); } catch (_) {}
 });
 /* ═══════════ LOOK: mascota, notch y acento (pestaña Ajustes) ═══════ */
 const TEMA_DEF = {cuerpo:'#F8F4E8', cuerpo2:'#E1D8C1', ojos:'#141414',
@@ -1184,8 +1304,9 @@ const FORMAS = {
 /* sets de animación + velocidad del parpadeo para cada uno */
 const ANIM_OPTS = [['clasico','Clásico'],['rebote','Rebote'],
                    ['flotar','Flotar'],['pulso','Pulso'],
-                   ['turbo','Turbo'],['lento','Lento']];
-const ANIM_VEL = {clasico:1, rebote:1, flotar:1, pulso:1.4, turbo:2.4, lento:.45};
+                   ['turbo','Turbo'],['lento','Lento'],['ninguna','Ninguna']];
+const ANIM_VEL = {clasico:1, rebote:1, flotar:1, pulso:1.4, turbo:2.4,
+                  lento:.45, ninguna:1};
 
 /* cosméticos dibujados sobre el viewBox 0 0 100 66 de la mascota;
    cada slot se tinta con su propio color: var(--cosm-<slot>) */
@@ -1429,10 +1550,11 @@ function aplicarTema(t) {
   r.setProperty('--chip', TEMA.chip || '#0d1526');
   ['sombrero','gafas','extra'].forEach(k =>   // color propio del cosmético
     r.setProperty('--cosm-' + k, TEMA.cosm_color[k] || TEMA.acento));
-  /* set de animación en el body */
+  /* set de animación en el body ('ninguna' = sin animación, estático) */
   document.body.classList.remove('anim-rebote','anim-flotar','anim-pulso',
-                                 'anim-turbo','anim-lento');
-  if (TEMA.anim && TEMA.anim !== 'clasico')
+                                 'anim-turbo','anim-lento','anim-ninguna',
+                                 'anim-clasico');
+  if (TEMA.anim && TEMA.anim !== 'clasico' && TEMA.anim !== 'ninguna')
     document.body.classList.add('anim-' + TEMA.anim);
   aplicarNotchLayout();          // tamaño de la pastilla (según hpos)
   pintarMascotas();
@@ -1610,7 +1732,6 @@ function aplicarEstado(e) {
      Ajustes cuando lo pide el engranaje */
   document.body.classList.toggle('barra', esBarra(e.pos));
   if (e.hpos) aplicarHpos(e.hpos);       // izquierda/centro/derecha fija
-  if (e.tam) aplicarTam(e.tam);          // tamaño del panel (CSS = ventana)
   if (MODO === 'panel') {
     if (e.pos) marcarPos(e.pos);
     if (e.ir_a && e.ir_a !== ultimoIrA) { ultimoIrA = e.ir_a;
@@ -1631,7 +1752,23 @@ function aplicarEstado(e) {
     }
   }
   if (e.update && MODO === 'panel') pintarUpdate(e.update, e.version);
+  aplicarEmocion(e.emocion);   // la mascota reacciona a la emoción de NEXUS
   reportarHitbox();   // el ancho de la pastilla cambia con el estado
+}
+
+/* ═══ emociones: el backend manda estado.emocion (TTL) y la mascota
+   reacciona en el notch y en el panel con carita + animación ═══ */
+const EMO_CLASES = ['emo-feliz','emo-emocionado','emo-triste','emo-enojado',
+                    'emo-sorprendido','emo-gracioso','emo-pensativo',
+                    'emo-celebrar','emo-dormido'];
+function aplicarEmocion(emo) {
+  emo = (emo || '').trim().toLowerCase();
+  if (!emo || emo === 'neutral' || !EMO_CLASES.includes('emo-' + emo)) return;
+  document.body.classList.remove(...EMO_CLASES);
+  document.body.classList.add('emo-' + emo);
+  clearTimeout(window._emoT);
+  window._emoT = setTimeout(() => document.body.classList.remove(...EMO_CLASES),
+                           4200);   // por si el sondeo se pierde, se apaga sola
 }
 
 /* ═══════════ mirada y parpadeo ═══════════ */
@@ -1703,8 +1840,22 @@ if (MODO === 'panel') {
 
 notch.addEventListener('click', abrirPanel);
 document.getElementById('btn-cerrar').addEventListener('click', cerrarPanel);
+/* Ctrl+1..9 / Ctrl+0 = ir a la sección (no mientras se escribe) */
+const SECS_CTRL = ['inicio', 'chat', 'tareas', 'habitos', 'enfoque',
+                   'musica', 'notas', 'rutinas', 'portapapeles', 'ajustes'];
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !paletaAbierta()) cerrarPanel();
+  if (MODO === 'panel' && (ev.ctrlKey || ev.metaKey) && !paletaAbierta()) {
+    const t = ev.target;
+    const escribiendo = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
+                             t.tagName === 'SELECT' || t.isContentEditable);
+    if (escribiendo) return;
+    const idx = ev.key === '0' ? 9 : (ev.key >= '1' && ev.key <= '9' ? ev.key.charCodeAt(0) - 49 : -1);
+    if (idx >= 0 && SECS_CTRL[idx]) {
+      ev.preventDefault();
+      irASec(SECS_CTRL[idx]);
+    }
+  }
 });
 
 /* ═══════════ ajustes: ubicación, monitores, cerebro y voz ═══════ */
@@ -1718,6 +1869,7 @@ function marcarPos(pos) {
 function irASec(sec) {
   const b = document.querySelector('#nav button[data-sec="' + sec + '"]');
   if (b && !b.classList.contains('act')) b.click();
+  try { localStorage.setItem('nexus-sec', sec); } catch (_) {}
 }
 function pintarMonitores(a) {
   const cont = document.getElementById('mon-marcas');
@@ -1737,39 +1889,6 @@ function pintarMonitores(a) {
       pywebview.api.fijar_monitor(m.i));
     cont.appendChild(b);
   });
-}
-/* tamaño del panel: ancho × alto de la ventana (CSS = alto − 24) */
-const TAM_CSS = {compacto:[800,476], grande:[1080,576], ancho:[1320,616]};
-const TAM_NOM = {compacto:'Compacto 800×500', grande:'Grande 1080×600',
-                 ancho:'Ancho 1320×640'};
-let tamActual = 'grande';
-function aplicarTam(tam) {
-  /* el tamaño del panel es el de la VENTANA (Python la crea con ese
-     tamaño); aquí dentro el panel siempre es 100% → no se toca nada */
-  tamActual = TAM_CSS[tam] ? tam : 'grande';
-  marcarTam(tamActual);
-}
-function marcarTam(tam) {
-  tamActual = tam;
-  document.querySelectorAll('#tam-marcas .op').forEach(b =>
-    b.classList.toggle('act', b.dataset.tam === tam));
-}
-function construirTams() {
-  const cont = document.getElementById('tam-marcas');
-  if (!cont) return;
-  cont.innerHTML = '';
-  Object.keys(TAM_CSS).forEach(k => {
-    const b = document.createElement('button');
-    b.className = 'op mini';
-    b.dataset.tam = k;
-    b.innerHTML = '<span class="op-ico">🖥</span><span><b>' +
-      (TAM_NOM[k] || k) + '</b><i>se aplica al reiniciar</i></span>';
-    b.addEventListener('click', () => {
-      pywebview.api.fijar_tam(k).then(() => marcarTam(k));
-    });
-    cont.appendChild(b);
-  });
-  marcarTam(tamActual);
 }
 const esc = s => (s || '').replace(/</g, '&lt;');
 function pintarVoces(a) {
@@ -2178,7 +2297,6 @@ function construirEditorLook() {
     infoAjuste(null);
     guardarLook();
   });
-  construirTams();
   construirHpos();
   initPreviewAjuste();
 }
@@ -2233,7 +2351,6 @@ function pintarAjustes() {
   pywebview.api.ajustes().then(a => {
     marcarPos(a.pos);
     pintarMonitores(a);
-    if (a.tam) marcarTam(a.tam);
     pintarVoces(a);
     marcarHpos(a.hpos);
     pintarUpdate(a.update, a.version);
@@ -2241,7 +2358,44 @@ function pintarAjustes() {
     document.getElementById('inp-llm-model').value = a.llm_model || '';
     document.getElementById('inp-fish-key').value = a.fish_api_key || '';
     pintarPresetsUsu(a.presets || []);
+    pintarStatsSemana();
   }).catch(() => {});
+}
+function pintarStatsSemana() {
+  const cont = document.getElementById('stats-semana');
+  if (!cont) return;
+  pywebview.api.estadisticas('ver').then(r => {
+    let st = r;
+    try { st = JSON.parse(r); } catch (_) {}
+    if (!st || !st.dias || !st.dias.length) {
+      cont.innerHTML = '<div class="pie">Aún no hay datos: usa NEXUS un par de días.</div>';
+      return;
+    }
+    const ev = st.eventos || {};
+    const dias = st.dias.map(d => String(d).slice(5).replace('-', '/'));
+    const cmds = ev['comandos'] || dias.map(() => 0);
+    const max = Math.max(1, ...cmds.map(Number));
+    let html = '<div class="stats-barras">';
+    cmds.forEach((n, i) => {
+      n = Number(n) || 0;
+      const h = Math.max(n > 0 ? 5 : 2, Math.round((n / max) * 46));
+      html += `<div class="sbarra" title="${dias[i]}: ${n} comandos">` +
+        `<i style="height:${h}px"></i><span>${dias[i]}</span></div>`;
+    });
+    html += '</div>';
+    const hoy = st.hoy || {};
+    const top = Object.entries(hoy).filter(([k]) => String(k).startsWith('tool_'))
+      .sort((a, b) => b[1] - a[1]).slice(0, 5);
+    if (top.length)
+      html += '<div class="stats-top">Hoy usaste: ' + top.map(([k, v]) =>
+        `<b>${String(k).slice(5)}</b> ×${v}`).join(' · ') + '</div>';
+    const foco = (ev['foco_min'] || []).reduce((a, b) => a + (Number(b) || 0), 0);
+    if (foco > 0)
+      html += `<div class="pie" style="margin-top:6px">⏳ ${foco} min de enfoque esta semana</div>`;
+    cont.innerHTML = html;
+  }).catch(() => {
+    cont.innerHTML = '<div class="pie">Sin datos todavía.</div>';
+  });
 }
 document.getElementById('pos-arriba').addEventListener('click', () => {
   pywebview.api.fijar_posicion('arriba').then(() => marcarPos('arriba'));
@@ -2420,15 +2574,36 @@ function pintarHabitos(d) {
 function pintarChat(d, completo) {
   const lista = document.getElementById('chat-lista');
   const mini = document.getElementById('mini-chat');
+  /* autoscroll solo si el usuario ya estaba abajo (si subió a leer,
+     no le secuestramos el scroll con cada mensaje nuevo) */
+  const cercaAbajo = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 90;
   const msgs = completo ? d.chat : d.chat.slice(-6);
+  const escA = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const html = msgs.map(m =>
-    `<div class="burb ${m.quien === 'tu' ? 'tu' : 'nx'}">` +
+    `<div class="burb ${m.quien === 'tu' ? 'tu' : 'nx'}" data-t="${escA(m.texto)}" title="Clic para copiar">` +
     `<div class="quien">${m.quien === 'tu' ? 'TÚ' : 'NEXUS'}</div>` +
-    `${(m.texto || '').replace(/</g, '&lt;')}</div>`).join('');
+    `${(m.texto || '').replace(/</g, '&lt;')}` +
+    (m.quien === 'nexus' ? '<button class="burb-leer" title="Leer en voz">🔊</button>' : '') +
+    `</div>`).join('');
   lista.innerHTML = html || '<div class="pie">Di «oye Nexus» o escribe abajo.</div>';
-  lista.scrollTop = lista.scrollHeight;
+  if (cercaAbajo) lista.scrollTop = lista.scrollHeight;
   mini.innerHTML = html || '<div class="pie">Sin conversación aún.</div>';
   mini.scrollTop = mini.scrollHeight;
+  /* clic en burbuja → copiar; clic en 🔊 → leer en voz */
+  [lista, mini].forEach(cont => {
+    if (!cont) return;
+    cont.querySelectorAll('.burb').forEach(el => {
+      el.addEventListener('click', ev => {
+        const t = el.dataset.t || '';
+        if (!t) return;
+        if (ev.target.classList.contains('burb-leer'))
+          pywebview.api.decir(t);
+        else
+          pywebview.api.portapapeles('poner', t);
+      });
+    });
+  });
 }
 
 /* ═══════════ sesiones de chat (cada una con sus mensajes) ═══════════ */
@@ -2499,6 +2674,160 @@ if (MODO === 'panel') {
       pywebview.api.chats('borrar', SESION_ACTUAL).then(() => pintarDatos());
     }
   });
+
+  /* buscar texto en TODAS las sesiones de chat */
+  const inpBus = document.getElementById('inp-chat-buscar');
+  const resBox = document.getElementById('chat-resultados');
+  let busT = null;
+  const escB = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  inpBus.addEventListener('input', () => {
+    clearTimeout(busT);
+    busT = setTimeout(() => {
+      const q = inpBus.value.trim();
+      if (!q) { resBox.style.display = 'none'; resBox.innerHTML = ''; return; }
+      pywebview.api.chats('buscar', '', q).then(r => {
+        if (!Array.isArray(r) || !r.length) {
+          resBox.style.display = 'block';
+          resBox.innerHTML = '<div class="pie">Sin resultados para «' +
+            escB(q) + '».</div>';
+          return;
+        }
+        resBox.style.display = 'block';
+        resBox.innerHTML = r.map((m, i) =>
+          `<div class="chat-res" data-i="${i}" style="padding:6px 8px;
+             border-radius:8px;cursor:pointer">
+             <b>${escB(m.titulo)}</b> · <span class="pie">${m.quien === 'tu' ? 'TÚ' : 'NEXUS'}</span><br>
+             ${escB(m.texto)}</div>`).join('');
+        resBox.querySelectorAll('.chat-res').forEach(el =>
+          el.addEventListener('click', () => {
+            const m = r[+el.dataset.i];
+            inpBus.value = ''; resBox.style.display = 'none';
+            pywebview.api.chats('abrir', m.sesion).then(() => pintarDatos());
+          }));
+      }).catch(() => {});
+    }, 250);
+  });
+
+  /* exportar la sesión actual a un .md descargable */
+  document.getElementById('btn-chat-exportar').addEventListener('click', () => {
+    pywebview.api.chats('exportar', SESION_ACTUAL).then(md => {
+      if (!md) return;
+      const blob = new Blob([md], {type: 'text/markdown;charset=utf-8'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'nexus-chat.md';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }).catch(() => {});
+  });
+
+  /* tarjeta de Inicio: recordatorios activos + tu uso de hoy */
+  function pintarInicioExtra() {
+    if (!window.pywebview || !pywebview.api) return;   // aún no está la API
+    const uh0 = document.getElementById('uso-hoy');
+    if (uh0 && !uh0.textContent) uh0.textContent = 'cargando…';
+    pywebview.api.inicio_extra().then(d => {
+      const lr = document.getElementById('lista-recordatorios');
+      if (lr) {
+        const recs = d.recordatorios || [];
+        lr.innerHTML = recs.length
+          ? recs.map(r => `<span class="chip-cosm" style="cursor:default"
+              title="Recordatorio recurrente">⏰ cada ${r.minutos} min: ${escB(r.mensaje)}</span>`).join('')
+          : '<span class="pie">Sin recordatorios activos</span>';
+      }
+      const uh = document.getElementById('uso-hoy');
+      if (uh) {
+        const hoy = d.hoy || {};
+        const cmds = hoy['comandos'] || 0;
+        let fav = '', favN = 0;
+        Object.keys(hoy).forEach(k => {
+          if (k.startsWith('tool_') && hoy[k] > favN) { fav = k.slice(5); favN = hoy[k]; }
+        });
+        uh.textContent = `Hoy: ${cmds} comando${cmds === 1 ? '' : 's'}` +
+          (fav ? ` · herramienta favorita: ${fav}` : '');
+      }
+      const si = document.getElementById('sys-info');
+      if (si) {
+        const s = d.sistema || {};
+        const partes = [];
+        if (s.uptime) partes.push('⏱ ' + s.uptime);
+        if (s.disco_libre_gb != null) partes.push('💽 ' + s.disco_libre_gb + ' GB libres');
+        if (s.bateria_pct != null) partes.push('🔋 ' + s.bateria_pct + '%' + (s.bateria_cargando ? ' (cargando)' : ''));
+        if (s.cpu_pct != null) partes.push('🧠 CPU ' + s.cpu_pct + '%');
+        if (s.ram_pct != null) partes.push('📦 RAM ' + s.ram_pct + '%');
+        si.textContent = partes.join(' · ');
+      }
+      const rh = document.getElementById('racha-hoy');
+      if (rh) rh.textContent = (d.racha > 0) ? `🔥 racha: ${d.racha} día${d.racha === 1 ? '' : 's'}` : '';
+      const bd = document.getElementById('btn-dnd');
+      if (bd) {
+        bd.textContent = d.dnd ? '🔕 No molestar: ON' : '🔕 No molestar';
+        bd.classList.toggle('act', !!d.dnd);
+      }
+    }).catch(err => {
+      const uh = document.getElementById('uso-hoy');
+      if (uh) uh.textContent = 'err inicio_extra: ' + err;
+    });
+  }
+  const btnDnd = document.getElementById('btn-dnd');
+  if (btnDnd) btnDnd.addEventListener('click', () => {
+    const on = !btnDnd.classList.contains('act');
+    pywebview.api.dnd(on).then(() => pintarInicioExtra());
+  });
+  /* la llamada inicial va dentro de pywebviewready (abajo): llamar a la
+     API en parseo tira ReferenceError y mata el resto del script */
+  setInterval(pintarInicioExtra, 5000);
+
+  /* historial de lo escrito: flecha arriba recupera lo anterior */
+  function conHistorial(id) {
+    const inp = document.getElementById(id);
+    if (!inp) return;
+    const hist = [];
+    let idx = -1;
+    inp.addEventListener('keydown', e => {   // captura: antes de que enviar() limpie
+      if (e.key === 'Enter' && inp.value.trim()) {
+        const t = inp.value.trim();
+        if (hist[hist.length - 1] !== t) hist.push(t);
+        if (hist.length > 50) hist.shift();
+        idx = -1;
+        return;
+      }
+      if (e.key === 'ArrowUp' && hist.length) {
+        e.preventDefault();
+        idx = idx < 0 ? hist.length - 1 : Math.max(0, idx - 1);
+        inp.value = hist[idx] || '';
+      } else if (e.key === 'ArrowDown' && idx >= 0) {
+        e.preventDefault();
+        idx++;
+        if (idx >= hist.length) { idx = -1; inp.value = ''; }
+        else inp.value = hist[idx];
+      }
+    }, true);
+  }
+  conHistorial('inp-chat');
+  conHistorial('inp-inicio');
+
+  /* la mascota del panel habla al hacerle clic (frase + emoción + voz) */
+  const ml = document.getElementById('m-lado');
+  if (ml) {
+    ml.style.cursor = 'pointer';
+    ml.title = 'Hazme clic, señor';
+    ml.addEventListener('click', () => {
+      pywebview.api.frase_aleatoria().then(f => {
+        if (!f || !f.texto) return;
+        pywebview.api.decir(f.texto);
+        if (f.emocion) pywebview.api.fijar_emocion(f.emocion);
+      }).catch(() => {});
+    });
+  }
+
+  /* recordar la última sección visitada */
+  try {
+    const s = localStorage.getItem('nexus-sec');
+    if (s && document.querySelector('#nav button[data-sec="' + s + '"]'))
+      irASec(s);
+  } catch (_) {}
 }
 
 function pintarDatos() {
@@ -2578,16 +2907,39 @@ async function pintarMusica() {
   const al = document.getElementById('mus-album');
   if (al) al.textContent = m.album || '';
   const img = document.getElementById('mus-portada');
-  if (img) {
-    if (m.portada) {
-      const uri = 'file:///' + String(m.portada).replace(/\\/g, '/');
-      if (img.dataset.src !== uri) { img.src = uri; img.dataset.src = uri; img.style.display = ''; }
-    } else { img.style.display = 'none'; img.dataset.src = ''; }
+  if (img && m.portada) {
+    const uri = 'file:///' + String(m.portada).replace(/\\/g, '/');
+    if (img.dataset.src !== uri) { img.src = uri; img.dataset.src = uri; }
   }
-  const disco = document.getElementById('mus-disco');
-  if (disco) disco.classList.toggle('playing', m.estado === 'playing');
+  /* el estuche: el vinilo gira SOLO cuando suena; la portada cuando la hay */
+  const est = document.getElementById('mus-estuche');
+  if (est) {
+    est.classList.toggle('suena', m.estado === 'playing');
+    est.classList.toggle('con-portada', !!m.portada);
+  }
   const play = document.getElementById('mus-play');
-  if (play) play.textContent = m.estado === 'playing' ? '⏸' : '▶';
+  if (play) {
+    const sonando = m.estado === 'playing';
+    play.textContent = sonando ? '⏸' : '▶';
+    play.classList.toggle('activo', sonando);
+    play.title = sonando ? 'Pausar' : 'Reanudar';
+  }
+  /* color de la portada de la canción tiñe TODO lo resaltado de la página:
+     etiqueta del vinilo, botón play, barra de progreso, nombre del artista */
+  const sec = document.getElementById('sec-musica');
+  if (sec) {
+    if (m.color && /^#[0-9a-f]{6}$/i.test(m.color)) {
+      const n = parseInt(m.color.slice(1), 16);
+      sec.style.setProperty('--acento', m.color);
+      sec.style.setProperty('--cielo', m.color);
+      sec.style.setProperty('--acento-rgb',
+        ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255));
+    } else {
+      sec.style.removeProperty('--acento');
+      sec.style.removeProperty('--cielo');
+      sec.style.removeProperty('--acento-rgb');
+    }
+  }
   const lleno = document.getElementById('mus-lleno');
   if (lleno) lleno.style.width = (m.dur > 0 ? Math.min(100, m.pos / m.dur * 100) : 0) + '%';
   const p = document.getElementById('mus-pos');
@@ -2605,6 +2957,8 @@ if (MODO === 'panel') {
   document.getElementById('mus-prev').addEventListener('click', () => musica('prev'));
   document.getElementById('mus-next').addEventListener('click', () => musica('next'));
   document.getElementById('mus-play').addEventListener('click', () => musica('toggle'));
+  document.getElementById('mus-dopamine').addEventListener('click', () =>
+    pywebview.api.musica_dopamine().then(() => setTimeout(pintarMusica, 800)));
 }
 
 /* ═══════════ inicio: clima + actividad + resumen del día ═══════════ */
@@ -2673,16 +3027,20 @@ function pintarNotas(q) {
     }
     lista.forEach(n => {
       const el = document.createElement('div');
-      el.className = 'item nota-item';
+      el.className = 'item nota-item' + (n.pin ? ' pin' : '');
       const txt = document.createElement('span');
       txt.className = 'txt';
       const ts = document.createElement('span');
       ts.className = 'ts';
       ts.textContent = (n.ts || '').replace('T', ' ').slice(0, 16);
       const cuerpo = document.createElement('span');
-      cuerpo.textContent = n.texto || '';
+      cuerpo.textContent = (n.pin ? '📌 ' : '') + (n.texto || '');
       txt.appendChild(ts); txt.appendChild(cuerpo);
       el.appendChild(txt);
+      el.appendChild(btn('ok', n.pin ? 'Desanclar nota' : 'Anclar arriba',
+        n.pin ? '📍' : '📌',
+        () => pywebview.api.notas('pin', n.texto || '', '').then(() =>
+          pintarNotas(document.getElementById('inp-nota-q').value.trim()))));
       el.appendChild(btn('ok', 'Copiar al portapapeles', '📋',
         () => pywebview.api.portapapeles('poner', n.texto || '')));
       cont.appendChild(el);
@@ -2758,6 +3116,12 @@ function pintarRutinas() {
         tag.className = 'rc-fabrica'; tag.textContent = 'de fábrica';
         acc.appendChild(tag);
       } else {
+        const bDup = document.createElement('button');
+        bDup.className = 'chip-cosm'; bDup.textContent = '⧉';
+        bDup.title = 'Duplicar esta rutina (crea una copia editable)';
+        bDup.addEventListener('click', () =>
+          pywebview.api.rutinas('duplicar', nombre).then(pintarRutinas));
+        acc.appendChild(bDup);
         const bDel = document.createElement('button');
         bDel.className = 'chip-cosm'; bDel.textContent = '✕';
         bDel.title = 'Eliminar rutina (dos clics para confirmar)';
@@ -2817,6 +3181,8 @@ function pintarClip(q) {
       el.appendChild(txt);
       el.appendChild(btn('ok', 'Copiar de nuevo', '📋',
         () => pywebview.api.portapapeles('poner', t)));
+      el.appendChild(btn('', 'Leer en voz', '🔊',
+        () => pywebview.api.decir(t)));
       cont.appendChild(el);
     });
   }).catch(() => {});
@@ -2829,6 +3195,21 @@ if (MODO === 'panel') {
       setTimeout(() =>
         pintarClip(document.getElementById('inp-clip-q').value.trim()), 1200);
     });
+  });
+  const bClipDel = document.getElementById('btn-clip-limpiar');
+  let armClip = 0;
+  bClipDel.addEventListener('click', () => {
+    const ahora = Date.now();
+    if (ahora - armClip > 3000) {
+      armClip = ahora;
+      bClipDel.textContent = '¿Vaciar?';
+      setTimeout(() => { bClipDel.textContent = '🗑'; }, 3000);
+    } else {
+      armClip = 0;
+      bClipDel.textContent = '🗑';
+      pywebview.api.portapapeles('limpiar').then(() =>
+        pintarClip(document.getElementById('inp-clip-q').value.trim()));
+    }
   });
   let clipQT = null;
   document.getElementById('inp-clip-q').addEventListener('input', ev => {
@@ -2845,6 +3226,7 @@ const COMANDOS = [
   {em:'💧', t:'Ir a Hábitos', d:'sección', run:()=>irASec('habitos')},
   {em:'⏳', t:'Ir a Enfoque', d:'sección', run:()=>irASec('enfoque')},
   {em:'🎵', t:'Ir a Música', d:'sección', run:()=>irASec('musica')},
+  {em:'▶', t:'Pon música (Dopamine + play)', d:'música', run:()=>pywebview.api.musica_dopamine().then(()=>setTimeout(pintarMusica,800))},
   {em:'📝', t:'Ir a Notas', d:'sección', run:()=>irASec('notas')},
   {em:'⚡', t:'Ir a Rutinas', d:'sección', run:()=>irASec('rutinas')},
   {em:'⚙️', t:'Ir a Ajustes', d:'sección', run:()=>irASec('ajustes')},
@@ -2855,8 +3237,26 @@ const COMANDOS = [
   {em:'🧹', t:'Limpiar mensajes del chat actual', d:'chat', run:()=>{ pywebview.api.chat_borrar(); pintarDatos(); }},
   {em:'🆕', t:'Nuevo chat (nueva sesión)', d:'chat', run:()=>pywebview.api.chats('nueva').then(()=>pintarDatos())},
   {em:'🗑', t:'Borrar la sesión de chat actual', d:'chat', run:()=>{ if (SESION_ACTUAL) pywebview.api.chats('borrar', SESION_ACTUAL).then(()=>pintarDatos()); }},
+  {em:'🔊', t:'Leer el portapapeles en voz', d:'voz', run:()=>pywebview.api.portapapeles('leer').then(t=>pywebview.api.decir(t))},
+  {em:'🔊', t:'Leer la última respuesta de NEXUS en voz', d:'voz', run:()=>pywebview.api.chat_historial().then(h=>{const m=(h||[]).slice().reverse().find(x=>x.quien==='nexus'); if(m&&m.texto) pywebview.api.decir(m.texto);})},
+  {em:'📋', t:'Copiar la última respuesta de NEXUS', d:'chat', run:()=>pywebview.api.chat_historial().then(h=>{const m=(h||[]).slice().reverse().find(x=>x.quien==='nexus'); if(m&&m.texto) pywebview.api.portapapeles('poner', m.texto);})},
+  {em:'🔇', t:'Silenciar el PC (volumen 0)', d:'sistema', run:()=>pywebview.api.volumen(0)},
+  {em:'🔊', t:'Volumen del PC al 50%', d:'sistema', run:()=>pywebview.api.volumen(50)},
+  {em:'🔒', t:'Bloquear el PC', d:'sistema', run:()=>pywebview.api.power('bloquear')},
   {em:'🔍', t:'Buscar actualizaciones de NEXUS', d:'update', run:()=>pywebview.api.buscar_update()},
   {em:'🎙', t:'Resúmeme el día en voz', d:'voz', run:()=>pywebview.api.preguntar('Resúmeme mi día en voz: clima, tareas pendientes, hábitos y actividad reciente. Sé breve.')},
+  {em:'🔕', t:'Modo No Molestar ON (avisos en silencio)', d:'sistema', run:()=>pywebview.api.dnd(true)},
+  {em:'🔔', t:'Modo No Molestar OFF', d:'sistema', run:()=>pywebview.api.dnd(false)},
+  {em:'⏰', t:'Listar mis recordatorios en voz', d:'voz', run:()=>pywebview.api.inicio_extra().then(d=>{ const r=(d.recordatorios||[]).map(x=>`cada ${x.minutos} minutos: ${x.mensaje}`).join('; '); pywebview.api.decir(r || 'No hay recordatorios activos, señor.'); })},
+  {em:'💻', t:'Cómo está mi PC en voz', d:'voz', run:()=>pywebview.api.inicio_extra().then(d=>{ const s=d.sistema||{}; const partes=[]; if(s.uptime)partes.push('encendida hace '+s.uptime); if(s.disco_libre_gb!=null)partes.push('disco libre: '+s.disco_libre_gb+' GB'); if(s.bateria_pct!=null)partes.push('batería al '+s.bateria_pct+'%'); if(s.cpu_pct!=null)partes.push('CPU al '+s.cpu_pct+'%'); pywebview.api.decir(partes.join(', ')||'No pude leer el sistema, señor.'); })},
+  {em:'🐱', t:'Que la mascota diga algo', d:'diversión', run:()=>pywebview.api.frase_aleatoria().then(f=>{ if(f&&f.texto){ pywebview.api.decir(f.texto); if(f.emocion) pywebview.api.fijar_emocion(f.emocion); } })},
+  {em:'📄', t:'Copiar la conversación actual al portapapeles', d:'chat', run:()=>pywebview.api.chats('exportar', SESION_ACTUAL).then(md=>{ if(md) pywebview.api.portapapeles('poner', md); })},
+  {em:'🗑', t:'Limpiar el historial del portapapeles', d:'portapapeles', run:()=>pywebview.api.portapapeles('limpiar')},
+  {em:'⏳', t:'Enfoque 25 min (pomodoro)', d:'foco', run:()=>pywebview.api.foco(25)},
+  {em:'☕', t:'Descanso de 5 min', d:'foco', run:()=>pywebview.api.foco(5)},
+  {em:'⏹', t:'Parar el temporizador activo', d:'foco', run:()=>pywebview.api.parar_foco()},
+  {em:'🔊', t:'A qué volumen está el PC (en voz)', d:'voz', run:()=>pywebview.api.volumen_actual().then(v=>pywebview.api.decir('El volumen está al '+v+' por ciento, señor.'))},
+  {em:'🪟', t:'Listar ventanas abiertas en voz', d:'ventanas', run:()=>pywebview.api.ventanas('listar').then(r=>{const l=parseLista(r); const n=(l&&l.length)||0; pywebview.api.decir(n?('Tienes '+n+' ventanas abiertas, señor: '+l.slice(0,6).map(x=>x.titulo).join(', ')):'No veo ventanas con título ahora, señor.');})},
 ];
 let palCmds = [], palSel = 0, _ventanasCache = [];
 function paletaAbierta() {
@@ -2884,9 +3284,13 @@ function renderPaleta(q) {
     (c.t + ' ' + c.d).toLowerCase().includes(q));
   if (q) {
     _ventanasCache.forEach(v => {
-      if ((v.titulo || '').toLowerCase().includes(q) && cmds.length < 30)
+      if ((v.titulo || '').toLowerCase().includes(q) && cmds.length < 30) {
         cmds.push({em:'🪟', t:'Enfocar: ' + v.titulo, d:v.app || 'ventana',
                    run:() => pywebview.api.ventanas('enfocar', v.titulo)});
+        if (cmds.length < 30)
+          cmds.push({em:'🌫️', t:'Minimizar: ' + v.titulo, d:v.app || 'ventana',
+                     run:() => pywebview.api.ventanas('minimizar', v.titulo)});
+      }
     });
   }
   palCmds = cmds; palSel = 0;
@@ -2946,7 +3350,7 @@ window.addEventListener('pywebviewready', () => {
       if (MODO === 'panel') { construirEditorLook(); sincronizarControlesLook(); }
     }).catch(() => {});
   } catch (_) {}
-  if (MODO === 'panel') { pintarDatos(); pintarAjustes(); pintarInicioDia(); }
+  if (MODO === 'panel') { pintarDatos(); pintarAjustes(); pintarInicioDia(); pintarInicioExtra(); }
   if (MODO === 'panel') setInterval(pintarInicioDia, 30000);
 });
 let ultimaFirma = '';
@@ -2957,8 +3361,8 @@ let ultimaFirma = '';
       const e = await pywebview.api.estado();
       // solo tocamos el DOM si el estado CAMBIÓ (antes se reescribía
       // className/textContent cada 130 ms en las dos ventanas)
-      const firma = [e.modo, e.aviso, e.crono, e.pos, e.ir_a, e.tam, e.hpos,
-                     e.version, JSON.stringify(e.update || null),
+      const firma = [e.modo, e.aviso, e.crono, e.pos, e.ir_a, e.hpos,
+                     e.emocion, e.version, JSON.stringify(e.update || null),
                      JSON.stringify(e.tema || null)].join('|');
       if (firma !== ultimaFirma) {
         ultimaFirma = firma;

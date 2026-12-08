@@ -1,4 +1,4 @@
 """Versión única de NEXUS: la leen el .exe (metadatos de Windows),
 el updater (para comparar updates) y la pestaña Ajustes."""
 APP_NAME = "nexus"
-APP_VERSION = "1.5.7"
+APP_VERSION = "1.6.7"
